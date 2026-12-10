@@ -44,6 +44,7 @@ lint = [
 [tool.pytest.ini_options]
 testpaths = [
     "lib/core/tests",
+    "tests/python",
 ]
 python_files = "test_*.py"
 norecursedirs = [

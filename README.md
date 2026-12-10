@@ -69,7 +69,7 @@ Now, you can run the pipeline using:
 
 ```bash
 nextflow run neurogenomics/jacquard \
-   -profile <docker/singularity/.../institute> \
+   -profile <docker/singularity/apptainer/imperial_cx3/imperial_hx2> \
    --input samplesheet.csv \
    --fasta genome.fa \
    --gtf genes.gtf \
@@ -79,24 +79,49 @@ nextflow run neurogenomics/jacquard \
 > [!WARNING]
 > Please provide pipeline parameters via the CLI or Nextflow `-params-file` option. Custom config files including those provided by the `-c` Nextflow option can be used to provide any configuration _**except for parameters**_; see [docs](https://nf-co.re/docs/running/run-pipelines#using-parameter-files).
 
+### Imperial College London HPC (CX3 / HX2), RDF-Active & Novogene Quickstart
+
+1. **Create the reproducible `jac` runtime environment** (`python >=3.12`, `openjdk`, `nextflow`, `nf-test`, `uv`, `just`, `rclone >=1.74.4`):
+
+   ```bash
+   mamba env create -f env/jac.yml && conda activate jac
+   # or with Pixi:
+   pixi install && pixi shell
+   ```
+
+2. **Preflight and launch a Novogene delivery on CX3 (PBS Pro) or HX2 (Slurm)** via [`scripts/launch_imperial_hpc.sh`](scripts/launch_imperial_hpc.sh), which validates `sctip-<DDMMYYYY>-<name>` folder naming, checks `MD5.txt`, auto-detects `carmack_custom_seq_1_0` vs `carmack_custom_seq_1_0_primd`, tags outputs as `jacquard_v<semver>`, and runs [`bin/tipseq_upstream_qc.py`](bin/tipseq_upstream_qc.py):
+
+   ```bash
+   # CX3 (PBS Pro) with optional Seqera Platform monitoring ($TOWER_ACCESS_TOKEN / $TOWER_WORKSPACE_ID):
+   scripts/launch_imperial_hpc.sh \
+      --cluster cx3 \
+      --delivery-dir "$EPHEMERAL/raw/sctip-30112026-SK728" \
+      --outdir-root "$EPHEMERAL/processed" \
+      --star-index "$WORK/references/GRCh38-2020-A/star" \
+      --bowtie2-index "$WORK/references/GRCh38-2020-A/bowtie2"
+
+   # HX2 (Slurm) with worker-local stage-in/stage-out for 1 Mar 2027 non-mounted RDF-Active storage:
+   scripts/launch_imperial_hpc.sh \
+      --cluster hx2 \
+      --rdf-in "rdf-active:neurogenomics-lab/raw/sctip-30112026-SK728" \
+      --rdf-out "rdf-active:neurogenomics-lab/processed" \
+      --delivery-dir "$WORK/staging/sctip-30112026-SK728" \
+      --outdir-root "$WORK/staging/processed" \
+      --star-index "$WORK/references/GRCh38-2020-A/star" \
+      --bowtie2-index "$WORK/references/GRCh38-2020-A/bowtie2"
+   ```
+
+See [usage.md](docs/usage.md#imperial-college-london-hpc-rdf-active-and-novogene-quickstart) and [output.md](docs/output.md#upstream-qc-and-contract-receipts) for full details.
+
 ## Credits
 
-neurogenomics/jacquard was originally written by Hiranyamaya (Hiru) Dash and Chris Cheshire.
-
-We thank the following people for their extensive assistance in the development of this pipeline:
-
-<!-- TODO nf-core: If applicable, make list of people who have also contributed -->
+neurogenomics/jacquard was originally written by Hiranyamaya (Hiru) Dash and Chris Cheshire, and is maintained by the Skene Lab (UK DRI at Imperial College London) and collaborators.
 
 ## Contributions and Support
 
 If you would like to contribute to this pipeline, please see the [contributing guidelines](docs/CONTRIBUTING.md).
 
 ## Citations
-
-<!-- TODO nf-core: Add citation for pipeline after first release. Uncomment lines below and update Zenodo doi. -->
-<!-- If you use neurogenomics/jacquard for your analysis, please cite it using the following doi: [10.5281/zenodo.XXXXXX](https://doi.org/10.5281/zenodo.XXXXXX) -->
-
-<!-- TODO nf-core: Add bibliography of tools and data used in your pipeline -->
 
 An extensive list of references for the tools used by the pipeline can be found in the [`CITATIONS.md`](CITATIONS.md) file.
 

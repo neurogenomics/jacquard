@@ -147,7 +147,7 @@ workflow ARM_FANOUT {
         .join(ch_sctip_pairs, failOnDuplicate: true, remainder: true)
         .filter { _key, meta, _fastqs -> meta != null }
         .map { _key, meta, fastqs ->
-            if (!fastqs) {
+            if (!fastqs || fastqs.size() != 2 || !fastqs[0].name.endsWith('.r1.fastq.gz') || !fastqs[1].name.endsWith('.r2.fastq.gz')) {
                 error("Arm '${meta.id}' cleared the gate, but prepare-reads left no read pair named for target index '${meta.tgidx}' of sample '${meta.sample}'.")
             }
             [ meta, fastqs ]

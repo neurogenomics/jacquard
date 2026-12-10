@@ -154,3 +154,17 @@ Linear dedup adds two bargraphs: **Linear Dedup Breakdown**, one bar per arm spl
 </details>
 
 [Nextflow](https://docs.seqera.io/platform-cloud/reports/overview) provides excellent functionality for generating various reports relevant to the running and execution of the pipeline. This will allow you to troubleshoot errors with the running of the pipeline, and also provide you with other information such as launch commands, run times and resource usage.
+
+### Upstream QC and contract receipts
+
+<details markdown="1">
+<summary>Output files</summary>
+
+- `upstream_qc/` (emitted by `bin/tipseq_upstream_qc.py` / `scripts/launch_imperial_hpc.sh`)
+  - `<sample>.rrna_4bucket.tsv`: GTF-independent 4-bucket rRNA attribution (`mt_rrna`, `nuclear_45s_5s`, `standin_contigs`, `non_rrna`) on both `raw` and `mapped` denominators.
+  - `<sample>.<tgidx>.read_fate_ledger.tsv`: branch-local read-fate ledger (`raw_pairs`, `aligned`, `pre_umi_filtered`, `umi_in`, `umi_dedup_removed`, `umi_out`, `linear_dedup_out`) with exact additive conservation checks.
+  - `<sample>.molecule_histogram.tsv`: pre-dedup molecule multiplicity histogram (`barcode`, `reads_per_molecule`, `molecules`, including pooled `_library` rows) enabling `<50 ms` analytical rarefaction and 2x-capped Good-Toulmin saturation projections without local BAM re-alignment.
+  - `QC_FLAGS.tsv`: automated sample-level anomaly alerts (`sample`, `metric`, `value`, `threshold`, `rule`), catching Phred-independent NovaSeq poly-G R2 dark cycles, empty constructs, all-arms-dropped gate exits under `--fail_on_no_arms false`, and extreme rRNA contamination.
+  - `<run>.execution_receipt.json`: Draft-2020-12 schema-validated `agentic-lab` `ExecutionReceipt` JSON record.
+
+</details>

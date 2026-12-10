@@ -1,0 +1,69 @@
+name: Upstream QC and Cold-Start Hygiene
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - dev
+      - "feat/**"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  upstream-qc-and-hygiene:
+    name: Upstream QC, Schema & Hygiene (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - macos-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: true
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+        with:
+          python-version: "3.12"
+
+      - name: Install Python test and schema dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install pytest pysam pyyaml jsonschema referencing ruff click rich-click rich numpy scipy matplotlib kneed biopython
+
+      - name: Validate nextflow_schema.json syntax and Draft-2020-12 schema
+        run: |
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          import jsonschema
+
+          schema = json.loads(Path("nextflow_schema.json").read_text(encoding="utf-8"))
+          jsonschema.Draft202012Validator.check_schema(schema)
+          scrna = schema["$defs"]["scrna_arm_options"]["properties"]
+          assert scrna["solo_features"]["default"] == "GeneFull GeneFull_ExonOverIntron"
+          assert scrna["solo_umi_dedup"]["default"] == "1MM_All Exact NoDedup"
+          print("nextflow_schema.json validated cleanly.")
+          PY
+
+      - name: Enforce strict cold-start path and template hygiene gate
+        run: |
+          if git grep -n -E '(/home/hiru|/mnt/data/hiru|/Users/nathanskene|TODO nf-core:)' -- ':!tests/python/test_tipseq_upstream_qc.py' ':!.github/workflows/upstream-qc-and-hygiene.yml' ':!ro-crate-metadata.json' ':!tests/nextflow.config'; then
+            echo "::error::Hardcoded personal path or TODO nf-core trap found in tracked files."
+            exit 1
+          fi
+
+      - name: Lint Python scripts with ruff
+        run: ruff check bin/ lib/ tests/python/
+
+      - name: Run upstream QC and core Python unit tests
+        run: PYTHONPATH=external/carmack pytest -v tests/python/ lib/core/tests/

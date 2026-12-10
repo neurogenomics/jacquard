@@ -240,10 +240,54 @@ If `-profile` is not specified, the pipeline will run locally and expect all sof
   - A generic configuration profile to be used with [Charliecloud](https://charliecloud.io/)
 - `apptainer`
   - A generic configuration profile to be used with [Apptainer](https://apptainer.org/)
+- `imperial_cx3`
+  - Imperial College London CX3 (`pbspro` executor) with portable `$EPHEMERAL`/`$WORK` Apptainer cache, node-local `$TMPDIR` binding, transient HPC exit-code retries, and optional Seqera Platform monitoring (`$TOWER_ACCESS_TOKEN` / `$TOWER_WORKSPACE_ID`)
+- `imperial_hx2`
+  - Imperial College London HX2 (`slurm` executor) with `--gres=scratch:100g` worker-local scratch, `copy` stage-in/stage-out for non-mounted RDF-Active storage, portable `$EPHEMERAL`/`$WORK` Apptainer cache, and optional Seqera Platform monitoring
 - `wave`
   - A generic configuration profile to enable [Wave](https://seqera.io/wave/) containers. Use together with one of the above (requires Nextflow `24.03.0-edge` or later).
 - `conda`
   - A generic configuration profile to be used with [Conda](https://conda.io/docs/). Please only use Conda as a last resort i.e. when it's not possible to run the pipeline with Docker, Singularity, Podman, Shifter, Charliecloud, or Apptainer.
+
+## Imperial College London HPC, RDF-Active and Novogene quickstart
+
+### Reproducible `jac` runtime environment
+
+Create the portable toolchain (`python >=3.12`, `openjdk >=21`, `nextflow >=25.10.4`, `nf-test`, `uv`, `just`, `rclone >=1.74.4`) from [`env/jac.yml`](../env/jac.yml) or [`pixi.toml`](../pixi.toml):
+
+```bash
+mamba env create -f env/jac.yml && conda activate jac
+# or:
+pixi install && pixi shell
+```
+
+### Launching a Novogene delivery on CX3 or HX2
+
+Use [`scripts/launch_imperial_hpc.sh`](../scripts/launch_imperial_hpc.sh) to preflight and submit Novogene deliveries on CX3 or HX2. Before submitting any cluster task, the launcher:
+
+1. Enforces `sctip-<DDMMYYYY>-<name>` folder naming and verifies calendar-date validity.
+2. Verifies `MD5.txt` checksums across all raw FASTQ files.
+3. Auto-detects `carmack_custom_seq_1_0` vs `carmack_custom_seq_1_0_primd` from R1 primer offsets, verifies R1/R2 mate-ID synchronization, and screens R2 for Phred-independent NovaSeq dark-cycle poly-G reads and R1 empty constructs.
+4. Writes outputs under `<outdir-root>/<delivery>/jacquard_v<semver>/` and runs [`bin/tipseq_upstream_qc.py`](../bin/tipseq_upstream_qc.py) to emit `QC_FLAGS.tsv`, `<sample>.molecule_histogram.tsv`, 4-bucket rRNA attribution, branch-local read-fate ledgers, and a schema-valid `agentic-lab` `ExecutionReceipt`.
+
+```bash
+# Dry-run preflight check (validates naming, MD5s, chemistry, and resolved command):
+scripts/launch_imperial_hpc.sh \
+  --dry-run \
+  --cluster cx3 \
+  --delivery-dir "$EPHEMERAL/raw/sctip-30112026-SK728" \
+  --outdir-root "$EPHEMERAL/processed" \
+  --star-index "$WORK/references/GRCh38-2020-A/star" \
+  --bowtie2-index "$WORK/references/GRCh38-2020-A/bowtie2"
+```
+
+### 1 March 2027 RDF-Active non-mounted storage workflow
+
+RDF-Active (`smb://rdf-active.ic.ac.uk/research/...`) is not mounted directly on CX3 or HX2 compute nodes:
+
+- Stage raw deliveries onto cluster work/shared scratch before execution (`--rdf-in <remote:path>`) and copy verified outputs back (`--rdf-out <remote:path>`) using `rclone >= 1.74.4` (`rclone copy --checksum --links=false`) or Globus; never use `rclone mount` and never export `RCLONE_CONFIG_PASS` on shared login nodes.
+- `-profile imperial_hx2` sets `process.scratch = true`, `process.stageInMode = 'copy'`, `process.stageOutMode = 'copy'`, and `--gres=scratch:100g` so worker tasks never depend on cross-filesystem symlinks or the 1 GB unrequested HX2 local-scratch cap.
+- Export `TOWER_ACCESS_TOKEN` (and optional `TOWER_WORKSPACE_ID`) before launching to stream live run telemetry to Seqera Platform.
 
 ### `-resume`
 

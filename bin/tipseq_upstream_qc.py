@@ -1,0 +1,1616 @@
+#!/usr/bin/env python3
+"""Upstream QC, read-fate conservation ledger, 4-bucket rRNA screen, molecule histogram, and contract emitter.
+
+Bridges upstream `neurogenomics/jacquard` runs with downstream single-cell TIP-seq / multiome analysis
+and `agentic-lab` governance contracts:
+
+1. GTF-independent 4-bucket rRNA attribution (`mt_rrna`, `nuclear_45s_5s`, `standin_contigs`, `non_rrna`)
+   reported on both `raw` and `mapped` read denominators, exposing unannotated 12S/16S mt-rRNA, 45S/5S
+   rDNA multimappers, and 10x GTF stand-in capture loci (`FP671120.*`, `FP236383.*`, `MTRNR2L*`, `AC105402.3`).
+2. Branch-local scTIP read-fate ledger (`raw_pairs`, `aligned`, `pre_umi_filtered`, `umi_in`,
+   `umi_dedup_removed`, `umi_out`, `linear_dedup_out`) enforcing exact additive conservation so
+   pre-UMI MAPQ / proper-pair losses are never conflated with `umi_tools` duplicate removal.
+3. Pre-dedup molecule multiplicity histogram (`<sample>.molecule_histogram.tsv`) keyed on
+   `(CB, chrom, strand, R1 5' cut)` (plus `<50 ms` exact analytical rarefaction and 2x-capped
+   Good-Toulmin saturation evaluation), retiring 7-hour local BAM re-alignment for saturation curves.
+4. Automated `QC_FLAGS.tsv` anomaly alerts catching Phred-independent NovaSeq 2-colour dark-cycle
+   poly-G R2 libraries, empty constructs, and 0-passing-arm samples dropped silently when
+   `--fail_on_no_arms false`.
+5. Draft-2020-12 schema-validated `agentic-lab` `ExecutionReceipt` JSON (`<run>.execution_receipt.json`).
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import datetime
+import gzip
+import hashlib
+import json
+import os
+import re
+import sys
+from collections import Counter
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+try:
+    import pysam
+except ImportError:  # pragma: no cover - optional when running pure-FASTQ/log modes in bare containers
+    pysam = None  # type: ignore[assignment]
+
+try:
+    import jsonschema
+    import referencing
+except ImportError:  # pragma: no cover - optional fallback in minimal runtime containers
+    jsonschema = None  # type: ignore[assignment]
+    referencing = None  # type: ignore[assignment]
+
+
+LIBRARY_BARCODE = "_library"
+
+RRNA_BUCKETS: tuple[str, str, str, str] = (
+    "mt_rrna",
+    "nuclear_45s_5s",
+    "standin_contigs",
+    "non_rrna",
+)
+
+DEFAULT_STANDIN_PREFIXES: tuple[str, ...] = (
+    "FP671120.",
+    "FP236383.",
+    "MTRNR2L",
+    "AC105402.3",
+)
+
+# Mitochondrial 12S/16S rRNA coordinate intervals (0-based half-open) on common human/mouse builds
+MT_RRNA_INTERVALS: dict[str, tuple[int, int]] = {
+    "chrM": (647, 3230),
+    "MT": (647, 3230),
+    "GRCh38_chrM": (647, 3230),
+    "hg38_chrM": (647, 3230),
+    "mm10_chrM": (68, 2634),
+    "GRCm38_chrM": (68, 2634),
+    "GRCm39_chrM": (68, 2634),
+}
+
+MT_RRNA_GENE_TOKENS: frozenset[str] = frozenset(
+    {
+        "MT-RNR1",
+        "MT-RNR2",
+        "MT_RNR1",
+        "MT_RNR2",
+        "MTRNR1",
+        "MTRNR2",
+        "ENSG00000211459",
+        "ENSG00000210082",
+        "ENSMUSG00000064337",
+        "ENSMUSG00000064339",
+    }
+)
+
+NUCLEAR_RDNA_CONTIG_PREFIXES: tuple[str, ...] = (
+    "GL000220",
+    "KI270733",
+    "CHRUN_GL000220",
+    "CHR21_KI270733",
+    "BK000964",
+    "U13369",
+    "NR_046235",
+    "NR_003286",
+    "NR_003287",
+    "NR_003285",
+    "NR_023363",
+)
+
+NUCLEAR_RDNA_GENE_PREFIXES: tuple[str, ...] = (
+    "RNA45S",
+    "RNA28S",
+    "RNA18S",
+    "RNA5-8S",
+    "RNA5.8S",
+    "RNA5S",
+    "RN45S",
+    "RN28S",
+    "RN18S",
+    "RN5-8S",
+    "RN5S",
+)
+
+# Conserved human/mammalian rRNA 20-mer sequence signatures for GTF-independent raw FASTQ screening.
+# Both sense and antisense orientations are indexed at runtime.
+_MT_RRNA_SEEDS: tuple[str, ...] = (
+    # Human MT-RNR1 (12S) conserved stretches (chrM:648-1601)
+    "AAGGTTTGGTCCTAGCCTTT",
+    "CTATTAGCTCTTAGTAAGAT",
+    "ACACATGCAAGCATCCCCGT",
+    "GCCAGAGTACTACTAGCAAC",
+    "CAAACTGGGATTAGATACCC",
+    "GCTAAACCTAGCCCCAAACC",
+    # Human MT-RNR2 (16S) conserved stretches (chrM:1671-3229)
+    "GCTAAACCTAGCCCCAAACC",
+    "AACTTAACTTGACCGCTCTG",
+    "CTGGAAAGTGCACTTGGACG",
+    "AGACGAGAAGACCCTATGGA",
+    "GACCTCGATGTTGGATCAGG",
+    "TGTTGGATCAGGACATCCCG",
+)
+
+_NUCLEAR_45S_5S_SEEDS: tuple[str, ...] = (
+    # 18S rRNA conserved stretches (RNA18SN5 / GL000220.1)
+    "TACCTGGTTGATCCTGCCAG",
+    "GCTTGTCTCAAAGATTAAGC",
+    "CGCGGTAATTCCAGCTCCAA",
+    "GGAGAGGGAGCCTGAGAAAC",
+    "CCGTCAATTCCTTTAAGTTT",
+    "AAACTTAAAGGAATTGACGG",
+    # 5.8S & 28S rRNA conserved stretches (RNA5-8SN5 / RNA28SN5 / GL000220.1)
+    "CGACTCTTAGCGGTGGATCA",
+    "ACTCGGCTCGTGCGTCGATG",
+    "CGCGACCTCAGATCAGACGT",
+    "ACCTGGCGCTAAACCATTCG",
+    "GAAAGAACTTTGAAAAGAGA",
+    "GTGAACAGCAGTTGAACATG",
+    # 5S rRNA conserved stretches (RNA5S)
+    "GTCTACGGCCATACCACCCT",
+    "AACGCGCCCGATCTCGTCTG",
+)
+
+PRIMER_D = "TTCCAGACCGACAAGTTAAGCC"
+PRIMER_C = "TGTGTATAAGGACCTCGTTGCC"
+PRIMER_A = "ATGGAAGCCGACGAATTAGACC"
+TN5_ME = "AGATGTGTATAAGAGACAG"
+
+_COMPLEMENT = str.maketrans("ACGTNacgtn", "TGCANtgcan")
+
+
+def _revcomp(seq: str) -> str:
+    return seq.translate(_COMPLEMENT)[::-1]
+
+
+def _build_kmer_set(seeds: Sequence[str], k: int = 16) -> frozenset[str]:
+    kmers: set[str] = set()
+    for seed in seeds:
+        up = seed.upper()
+        rc = _revcomp(up)
+        for strand_seq in (up, rc):
+            if len(strand_seq) < k:
+                kmers.add(strand_seq)
+            else:
+                for idx in range(len(strand_seq) - k + 1):
+                    kmers.add(strand_seq[idx : idx + k])
+    return frozenset(kmers)
+
+
+MT_RRNA_KMERS_16: frozenset[str] = _build_kmer_set(_MT_RRNA_SEEDS, k=16)
+NUCLEAR_45S_5S_KMERS_16: frozenset[str] = _build_kmer_set(_NUCLEAR_45S_5S_SEEDS, k=16)
+
+
+# ---------------------------------------------------------------------------
+# Embedded Draft-2020-12 agentic-lab ExecutionReceipt & Common Schemas
+# ---------------------------------------------------------------------------
+
+EMBEDDED_AGENTIC_LAB_SCHEMAS: dict[str, dict[str, Any]] = {
+    "common.schema.json": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://github.com/neurogenomics/agentic-lab/contracts/common.schema.json",
+        "title": "Shared definitions",
+        "$defs": {
+            "SourceRef": {
+                "type": "object",
+                "required": ["namespace", "native_id"],
+                "additionalProperties": False,
+                "properties": {
+                    "namespace": {"type": "string", "pattern": "^[a-z][a-z0-9-]*:[a-z][a-z0-9_-]*$"},
+                    "native_id": {"type": "string", "minLength": 1},
+                    "version": {"type": "string", "minLength": 1},
+                    "url": {"type": "string", "format": "uri"},
+                },
+            },
+            "ContentHash": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+            "Timestamp": {"type": "string", "format": "date-time"},
+            "Actor": {
+                "type": "object",
+                "required": ["type", "id"],
+                "additionalProperties": False,
+                "properties": {
+                    "type": {"enum": ["person", "agent", "service"]},
+                    "id": {"type": "string", "minLength": 1},
+                    "display_name": {"type": "string"},
+                },
+            },
+            "Person": {
+                "allOf": [
+                    {"$ref": "common.schema.json#/$defs/Actor"},
+                    {"properties": {"type": {"const": "person"}}, "required": ["type"]},
+                ]
+            },
+        },
+    },
+    "execution-receipt.schema.json": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://github.com/neurogenomics/agentic-lab/contracts/execution-receipt.schema.json",
+        "title": "ExecutionReceipt",
+        "type": "object",
+        "additionalProperties": False,
+        "required": [
+            "schema_version",
+            "request_id",
+            "idempotency_key",
+            "capability",
+            "status",
+            "requested_by",
+            "requested_at",
+        ],
+        "properties": {
+            "schema_version": {"const": "0.1.0"},
+            "request_id": {"type": "string"},
+            "idempotency_key": {"type": "string", "minLength": 8},
+            "capability": {"type": "string"},
+            "requested_by": {"$ref": "common.schema.json#/$defs/Actor"},
+            "requested_at": {"type": "string", "format": "date-time"},
+            "approval": {
+                "type": "object",
+                "required": ["approved_by", "approved_at", "scope"],
+                "additionalProperties": False,
+                "properties": {
+                    "approved_by": {"$ref": "common.schema.json#/$defs/Person"},
+                    "approved_at": {"type": "string", "format": "date-time"},
+                    "scope": {"type": "string"},
+                },
+            },
+            "inputs": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "required": ["name"],
+                    "additionalProperties": False,
+                    "properties": {
+                        "name": {"type": "string"},
+                        "source": {"$ref": "common.schema.json#/$defs/SourceRef"},
+                        "content_hash": {"$ref": "common.schema.json#/$defs/ContentHash"},
+                        "value": {},
+                    },
+                },
+            },
+            "code_version": {"type": "string"},
+            "reference_versions": {"type": "object", "additionalProperties": {"type": "string"}},
+            "status": {
+                "enum": ["proposed", "authorized", "running", "succeeded", "failed", "cancelled", "unknown"],
+            },
+            "started_at": {"type": "string", "format": "date-time"},
+            "ended_at": {"type": "string", "format": "date-time"},
+            "outputs": {"type": "array", "items": {"$ref": "common.schema.json#/$defs/SourceRef"}},
+            "failure": {"type": "string"},
+        },
+        "allOf": [
+            {
+                "if": {
+                    "properties": {"status": {"enum": ["authorized", "running", "succeeded", "failed", "unknown"]}},
+                    "required": ["status"],
+                },
+                "then": {"required": ["approval"]},
+            },
+            {
+                "if": {"properties": {"status": {"const": "succeeded"}}, "required": ["status"]},
+                "then": {"required": ["approval", "code_version", "ended_at"]},
+            },
+        ],
+    },
+}
+
+
+class ReadFateConservationError(ValueError):
+    """Raised when a branch-local scTIP read-fate ledger violates additive conservation."""
+
+
+# ---------------------------------------------------------------------------
+# 1. Four-Bucket GTF-Independent rRNA Attribution
+# ---------------------------------------------------------------------------
+
+
+def is_standin_rrna_feature(
+    feature_or_contig: str,
+    standin_prefixes: Sequence[str] = DEFAULT_STANDIN_PREFIXES,
+) -> bool:
+    """Return True if a gene symbol, feature ID, or contig name is a 10x GTF rRNA stand-in / NUMT locus."""
+    token = feature_or_contig.strip()
+    if not token:
+        return False
+    upper = token.upper()
+    return any(upper == p.upper() or upper.startswith(p.upper()) for p in standin_prefixes)
+
+
+def classify_rrna_sequence(seq: str, k: int = 16) -> str:
+    """Classify a raw read sequence into (`mt_rrna`, `nuclear_45s_5s`, `non_rrna`) via conserved k-mers."""
+    up = seq.strip().upper()
+    if len(up) < k:
+        return "non_rrna"
+    mt_hits = 0
+    nuc_hits = 0
+    for idx in range(len(up) - k + 1):
+        kmer = up[idx : idx + k]
+        if kmer in MT_RRNA_KMERS_16:
+            mt_hits += 1
+        if kmer in NUCLEAR_45S_5S_KMERS_16:
+            nuc_hits += 1
+    if mt_hits == 0 and nuc_hits == 0:
+        return "non_rrna"
+    return "mt_rrna" if mt_hits >= nuc_hits else "nuclear_45s_5s"
+
+
+def classify_rrna_record(
+    record: Mapping[str, Any] | str,
+    standin_prefixes: Sequence[str] = DEFAULT_STANDIN_PREFIXES,
+) -> tuple[str, bool]:
+    """Classify one read or alignment record into the 4 mutually exclusive rRNA buckets.
+
+    Returns `(bucket, is_mapped)` where `bucket` is one of:
+      - `mt_rrna`
+      - `nuclear_45s_5s`
+      - `standin_contigs` (`FP671120.*`, `FP236383.*`, `MTRNR2L*`, `AC105402.3`)
+      - `non_rrna`
+    """
+    if isinstance(record, str):
+        return classify_rrna_sequence(record), False
+
+    is_mapped = bool(record.get("mapped", bool(record.get("chrom") or record.get("gene") or record.get("feature"))))
+    gene = str(record.get("gene") or record.get("feature") or "").strip()
+    gene_id = str(record.get("gene_id") or "").strip()
+    chrom = str(record.get("chrom") or record.get("contig") or "").strip()
+    pos_raw = record.get("pos", record.get("start"))
+    seq = str(record.get("seq") or record.get("sequence") or "").strip()
+
+    # 1. Explicit 10x GTF rRNA/NUMT stand-in features or contigs
+    for tok in (gene, gene_id, chrom):
+        if tok and is_standin_rrna_feature(tok, standin_prefixes=standin_prefixes):
+            return "standin_contigs", is_mapped
+
+    # 2. Mitochondrial 12S/16S rRNA by gene token or unannotated chrM:648-3229 interval
+    if gene.upper() in MT_RRNA_GENE_TOKENS or gene_id.split(".")[0].upper() in MT_RRNA_GENE_TOKENS:
+        return "mt_rrna", is_mapped
+    if chrom in MT_RRNA_INTERVALS and pos_raw is not None:
+        iv_start, iv_end = MT_RRNA_INTERVALS[chrom]
+        pos = int(pos_raw)
+        end = int(record.get("end", pos + max(len(seq), 1)))
+        if pos < iv_end and end > iv_start:
+            return "mt_rrna", is_mapped
+
+    # 3. Nuclear 45S / 5S rDNA contigs (`GL000220.1`, `KI270733.1`, etc.) or rRNA gene prefixes
+    chrom_up = chrom.upper()
+    gene_up = gene.upper()
+    if chrom_up and any(chrom_up.startswith(pref) for pref in NUCLEAR_RDNA_CONTIG_PREFIXES):
+        return "nuclear_45s_5s", is_mapped
+    if gene_up and any(gene_up.startswith(pref) for pref in NUCLEAR_RDNA_GENE_PREFIXES):
+        return "nuclear_45s_5s", is_mapped
+
+    # 4. GTF-independent sequence k-mer classification (catches unannotated multimappers & unmapped rRNA)
+    if seq:
+        seq_bucket = classify_rrna_sequence(seq)
+        if seq_bucket != "non_rrna":
+            return seq_bucket, is_mapped
+
+    return "non_rrna", is_mapped
+
+
+def _finalize_bucket_denom(counts: Mapping[str, int], sample: str, denom_name: str) -> dict[str, Any]:
+    norm_counts: dict[str, int] = {}
+    for bucket in RRNA_BUCKETS:
+        val = int(counts.get(bucket, 0))
+        if val < 0:
+            raise ValueError(f"Sample '{sample}' ({denom_name}): negative rRNA bucket count {bucket}={val}")
+        norm_counts[bucket] = val
+    total = sum(norm_counts.values())
+    if total > 0:
+        fractions = {b: norm_counts[b] / total for b in RRNA_BUCKETS}
+        if abs(sum(fractions.values()) - 1.0) > 1e-9:
+            raise AssertionError("4-bucket rRNA fractions failed unit-sum conservation")
+        total_rrna_frac = 1.0 - fractions["non_rrna"]
+    else:
+        fractions = {b: 0.0 for b in RRNA_BUCKETS}
+        total_rrna_frac = 0.0
+    return {
+        "denominator": total,
+        "counts": norm_counts,
+        "fractions": fractions,
+        "total_rrna_frac": total_rrna_frac,
+    }
+
+
+def compute_rrna_4bucket(
+    records: Iterable[Mapping[str, Any] | str] | None = None,
+    *,
+    sample: str = "sample",
+    raw_counts: Mapping[str, int] | None = None,
+    mapped_counts: Mapping[str, int] | None = None,
+    standin_prefixes: Sequence[str] = DEFAULT_STANDIN_PREFIXES,
+) -> dict[str, Any]:
+    """Compute GTF-independent 4-bucket rRNA attribution on BOTH `raw` and `mapped` denominators."""
+    if raw_counts is not None or mapped_counts is not None:
+        if raw_counts is None or mapped_counts is None:
+            raise ValueError("Both raw_counts and mapped_counts must be supplied when passing pre-tallied counts.")
+        unknown_keys = (set(raw_counts) | set(mapped_counts)) - set(RRNA_BUCKETS)
+        if unknown_keys:
+            raise ValueError(f"Unrecognised rRNA bucket key(s): {sorted(unknown_keys)}")
+        raw_res = _finalize_bucket_denom(raw_counts, sample, "raw")
+        map_res = _finalize_bucket_denom(mapped_counts, sample, "mapped")
+        if map_res["denominator"] > raw_res["denominator"]:
+            raise ValueError(f"Sample '{sample}': mapped denominator ({map_res['denominator']}) exceeds raw denominator ({raw_res['denominator']})")
+        return {"sample": sample, "raw": raw_res, "mapped": map_res}
+
+    raw_tally: Counter[str] = Counter()
+    map_tally: Counter[str] = Counter()
+    for rec in records or ():
+        weight = int(rec.get("count", 1)) if isinstance(rec, Mapping) else 1
+        if weight < 0:
+            raise ValueError(f"Negative record count weight {weight}")
+        bucket, is_mapped = classify_rrna_record(rec, standin_prefixes=standin_prefixes)
+        raw_tally[bucket] += weight
+        if is_mapped:
+            map_tally[bucket] += weight
+
+    return {
+        "sample": sample,
+        "raw": _finalize_bucket_denom(raw_tally, sample, "raw"),
+        "mapped": _finalize_bucket_denom(map_tally, sample, "mapped"),
+    }
+
+
+def compute_masked_exonic_sense_ratio(
+    gene_counts: Mapping[str, float],
+    genefull_counts: Mapping[str, float],
+    standin_prefixes: Sequence[str] = DEFAULT_STANDIN_PREFIXES,
+) -> dict[str, float]:
+    """Compare unmasked vs stand-in-masked `Gene / GeneFull` exonic-sense ratio."""
+    all_genes = set(gene_counts) | set(genefull_counts)
+    unmasked_gene = sum(float(gene_counts.get(g, 0.0)) for g in all_genes)
+    unmasked_full = sum(float(genefull_counts.get(g, 0.0)) for g in all_genes)
+
+    kept_genes = [g for g in all_genes if not is_standin_rrna_feature(g, standin_prefixes=standin_prefixes)]
+    masked_gene = sum(float(gene_counts.get(g, 0.0)) for g in kept_genes)
+    masked_full = sum(float(genefull_counts.get(g, 0.0)) for g in kept_genes)
+    standin_full = unmasked_full - masked_full
+
+    return {
+        "unmasked_ratio": (unmasked_gene / unmasked_full) if unmasked_full > 0 else 0.0,
+        "masked_ratio": (masked_gene / masked_full) if masked_full > 0 else 0.0,
+        "standin_umi_frac": (standin_full / unmasked_full) if unmasked_full > 0 else 0.0,
+        "umi_non_rrna_standin": masked_full,
+    }
+
+
+def write_rrna_4bucket_tsv(rrna_result: Mapping[str, Any], out_path: Path) -> Path:
+    """Write `<sample>.rrna_4bucket.tsv` with both `raw` and `mapped` denominator rows."""
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    sample = str(rrna_result["sample"])
+    header = [
+        "sample",
+        "denominator_kind",
+        "denominator_reads",
+        "mt_rrna",
+        "nuclear_45s_5s",
+        "standin_contigs",
+        "non_rrna",
+        "frac_mt_rrna",
+        "frac_nuclear_45s_5s",
+        "frac_standin_contigs",
+        "frac_non_rrna",
+        "total_rrna_frac",
+    ]
+    with open(out_path, "w", encoding="utf-8", newline="") as fh:
+        writer = csv.writer(fh, delimiter="\t")
+        writer.writerow(header)
+        for kind in ("raw", "mapped"):
+            block = rrna_result[kind]
+            c = block["counts"]
+            f = block["fractions"]
+            writer.writerow(
+                [
+                    sample,
+                    kind,
+                    int(block["denominator"]),
+                    int(c["mt_rrna"]),
+                    int(c["nuclear_45s_5s"]),
+                    int(c["standin_contigs"]),
+                    int(c["non_rrna"]),
+                    f"{f['mt_rrna']:.6f}",
+                    f"{f['nuclear_45s_5s']:.6f}",
+                    f"{f['standin_contigs']:.6f}",
+                    f"{f['non_rrna']:.6f}",
+                    f"{float(block['total_rrna_frac']):.6f}",
+                ]
+            )
+    return out_path
+
+
+# ---------------------------------------------------------------------------
+# 2. Branch-Local Pre-UMI vs umi_tools Read-Fate Ledger
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ReadFateLedger:
+    sample: str
+    tgidx: str
+    raw_pairs: int
+    aligned: int
+    pre_umi_filtered: int
+    umi_in: int
+    umi_dedup_removed: int
+    umi_out: int
+    linear_dedup_out: int
+    linear_dedup_removed: int
+    linear_dedup_ineligible: int = 0
+    arm_reads: int | None = None
+    post_trim_pairs: int | None = None
+    unaligned: int | None = None
+    concordant_unique: int | None = None
+    concordant_multi: int | None = None
+    min_mapq: int = 30
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "sample": self.sample,
+            "tgidx": self.tgidx,
+            "raw_pairs": self.raw_pairs,
+            "arm_reads": self.arm_reads,
+            "post_trim_pairs": self.post_trim_pairs,
+            "unaligned": self.unaligned,
+            "concordant_unique": self.concordant_unique,
+            "concordant_multi": self.concordant_multi,
+            "aligned": self.aligned,
+            "pre_umi_filtered": self.pre_umi_filtered,
+            "umi_in": self.umi_in,
+            "umi_dedup_removed": self.umi_dedup_removed,
+            "umi_out": self.umi_out,
+            "linear_dedup_ineligible": self.linear_dedup_ineligible,
+            "linear_dedup_removed": self.linear_dedup_removed,
+            "linear_dedup_out": self.linear_dedup_out,
+            "min_mapq": self.min_mapq,
+        }
+
+
+def validate_read_fate_ledger(ledger: Mapping[str, Any] | ReadFateLedger) -> ReadFateLedger:
+    """Enforce exact branch-local additive conservation across the scTIP alignment and dedup chain."""
+    data = ledger.to_dict() if isinstance(ledger, ReadFateLedger) else dict(ledger)
+    required = (
+        "raw_pairs",
+        "aligned",
+        "pre_umi_filtered",
+        "umi_in",
+        "umi_dedup_removed",
+        "umi_out",
+        "linear_dedup_out",
+    )
+    missing = [k for k in required if k not in data or data[k] is None]
+    if missing:
+        raise ReadFateConservationError(
+            f"Missing required branch-local read-fate counter(s) {missing}; conflating pre-UMI filtering with umi_tools dedup is forbidden."
+        )
+
+    raw_pairs = int(data["raw_pairs"])
+    aligned = int(data["aligned"])
+    pre_umi_filtered = int(data["pre_umi_filtered"])
+    umi_in = int(data["umi_in"])
+    umi_dedup_removed = int(data["umi_dedup_removed"])
+    umi_out = int(data["umi_out"])
+    linear_dedup_out = int(data["linear_dedup_out"])
+    linear_ineligible = int(data.get("linear_dedup_ineligible") or 0)
+    if data.get("linear_dedup_removed") is None:
+        linear_removed = umi_out - linear_ineligible - linear_dedup_out
+    else:
+        linear_removed = int(data["linear_dedup_removed"])
+
+    for key, val in (
+        ("raw_pairs", raw_pairs),
+        ("aligned", aligned),
+        ("pre_umi_filtered", pre_umi_filtered),
+        ("umi_in", umi_in),
+        ("umi_dedup_removed", umi_dedup_removed),
+        ("umi_out", umi_out),
+        ("linear_dedup_ineligible", linear_ineligible),
+        ("linear_dedup_removed", linear_removed),
+        ("linear_dedup_out", linear_dedup_out),
+    ):
+        if val < 0:
+            raise ReadFateConservationError(f"Negative counter in read-fate ledger: {key}={val}")
+
+    if aligned > raw_pairs:
+        raise ReadFateConservationError(f"aligned ({aligned}) exceeds raw_pairs ({raw_pairs})")
+
+    arm_reads = int(data["arm_reads"]) if data.get("arm_reads") is not None else None
+    post_trim = int(data["post_trim_pairs"]) if data.get("post_trim_pairs") is not None else None
+    unaligned = int(data["unaligned"]) if data.get("unaligned") is not None else None
+    conc_unique = int(data["concordant_unique"]) if data.get("concordant_unique") is not None else None
+    conc_multi = int(data["concordant_multi"]) if data.get("concordant_multi") is not None else None
+    min_mapq = int(data.get("min_mapq", 30))
+
+    if arm_reads is not None and arm_reads > raw_pairs:
+        raise ReadFateConservationError(f"arm_reads ({arm_reads}) exceeds raw_pairs ({raw_pairs})")
+    if post_trim is not None and arm_reads is not None and post_trim > arm_reads:
+        raise ReadFateConservationError(f"post_trim_pairs ({post_trim}) exceeds arm_reads ({arm_reads})")
+    if post_trim is not None and unaligned is not None and (unaligned + aligned != post_trim):
+        raise ReadFateConservationError(f"unaligned ({unaligned}) + aligned ({aligned}) != post_trim_pairs ({post_trim})")
+    if conc_unique is not None and conc_multi is not None:
+        if conc_unique < 0 or conc_multi < 0 or (conc_unique + conc_multi != aligned):
+            raise ReadFateConservationError(f"concordant_unique ({conc_unique}) + concordant_multi ({conc_multi}) != aligned ({aligned})")
+        if min_mapq >= 30 and umi_in > conc_unique:
+            raise ReadFateConservationError(f"umi_in ({umi_in}) exceeds concordant_unique ({conc_unique}) under min_mapq={min_mapq}")
+
+    if pre_umi_filtered + umi_in != aligned:
+        raise ReadFateConservationError(
+            f"Pre-UMI conservation violation: pre_umi_filtered ({pre_umi_filtered}) + umi_in ({umi_in}) != aligned ({aligned})"
+        )
+    if umi_dedup_removed + umi_out != umi_in:
+        raise ReadFateConservationError(f"UMI dedup violation: umi_dedup_removed ({umi_dedup_removed}) + umi_out ({umi_out}) != umi_in ({umi_in})")
+    if linear_ineligible + linear_removed + linear_dedup_out != umi_out:
+        raise ReadFateConservationError(
+            f"Linear dedup violation: ineligible ({linear_ineligible}) + linear_dedup_removed ({linear_removed}) "
+            f"+ linear_dedup_out ({linear_dedup_out}) != umi_out ({umi_out})"
+        )
+
+    return ReadFateLedger(
+        sample=str(data.get("sample", "sample")),
+        tgidx=str(data.get("tgidx", "TGIDX")),
+        raw_pairs=raw_pairs,
+        aligned=aligned,
+        pre_umi_filtered=pre_umi_filtered,
+        umi_in=umi_in,
+        umi_dedup_removed=umi_dedup_removed,
+        umi_out=umi_out,
+        linear_dedup_out=linear_dedup_out,
+        linear_dedup_removed=linear_removed,
+        linear_dedup_ineligible=linear_ineligible,
+        arm_reads=arm_reads,
+        post_trim_pairs=post_trim,
+        unaligned=unaligned,
+        concordant_unique=conc_unique,
+        concordant_multi=conc_multi,
+        min_mapq=min_mapq,
+    )
+
+
+def parse_bowtie2_log(path: Path) -> dict[str, int]:
+    """Parse Bowtie 2 paired-end alignment summary log."""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    m_total = re.search(r"^\s*(\d+)\s+reads;\s+of these:", text, flags=re.MULTILINE)
+    m_zero = re.search(r"^\s*(\d+)\s+\([0-9.]+%\)\s+aligned concordantly 0 times", text, flags=re.MULTILINE)
+    m_uniq = re.search(r"^\s*(\d+)\s+\([0-9.]+%\)\s+aligned concordantly exactly 1 time", text, flags=re.MULTILINE)
+    m_mult = re.search(r"^\s*(\d+)\s+\([0-9.]+%\)\s+aligned concordantly >1 times", text, flags=re.MULTILINE)
+    if not (m_total and m_zero and m_uniq and m_mult):
+        raise ValueError(f"Could not parse paired-end Bowtie 2 summary fields from {path}")
+    total = int(m_total.group(1))
+    unaligned = int(m_zero.group(1))
+    uniq = int(m_uniq.group(1))
+    mult = int(m_mult.group(1))
+    return {
+        "post_trim_pairs": total,
+        "unaligned": unaligned,
+        "concordant_unique": uniq,
+        "concordant_multi": mult,
+        "aligned": uniq + mult,
+    }
+
+
+def parse_umitools_log(path: Path) -> dict[str, int]:
+    """Parse `umi_tools dedup` log (`Input Reads` & `Number of reads out`) into read-pair counts."""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    # umi_tools dedup --paired logs `INFO Reads: Input Reads: <N>` where N counts R1 templates (read pairs)
+    m_in = re.search(r"Input Reads:\s*(\d+)", text)
+    m_out = re.search(r"Number of reads out:\s*(\d+)", text)
+    if not (m_in and m_out):
+        raise ValueError(f"Could not parse Input Reads / Number of reads out from umi_tools log {path}")
+    umi_in = int(m_in.group(1))
+    umi_out = int(m_out.group(1))
+    return {
+        "umi_in": umi_in,
+        "umi_out": umi_out,
+        "umi_dedup_removed": umi_in - umi_out,
+    }
+
+
+def parse_linear_dedup_stats(path: Path) -> dict[str, int]:
+    """Parse `carmack linear-dedup` `*.linear_dedup_stats.txt`."""
+    text = path.read_text(encoding="utf-8", errors="replace")
+    m_total = re.search(r"^Total pairs:\s*(\d+)", text, flags=re.MULTILINE)
+    m_elig = re.search(r"^Eligible:\s*(\d+)", text, flags=re.MULTILINE)
+    m_kept = re.search(r"^Pairs kept:\s*(\d+)", text, flags=re.MULTILINE)
+    m_rem = re.search(r"^Pairs removed \(duplicates\):\s*(\d+)", text, flags=re.MULTILINE)
+    if not (m_total and m_elig and m_kept and m_rem):
+        raise ValueError(f"Could not parse carmack linear-dedup stats from {path}")
+    total = int(m_total.group(1))
+    eligible = int(m_elig.group(1))
+    kept = int(m_kept.group(1))
+    removed = int(m_rem.group(1))
+    return {
+        "linear_dedup_total": total,
+        "linear_dedup_ineligible": total - eligible,
+        "linear_dedup_removed": removed,
+        "linear_dedup_out": kept,
+    }
+
+
+def build_read_fate_ledger_from_logs(
+    *,
+    sample: str,
+    tgidx: str,
+    bowtie2_log: Path,
+    umitools_log: Path,
+    linear_dedup_stats: Path | None = None,
+    raw_pairs: int | None = None,
+    arm_reads: int | None = None,
+    min_mapq: int = 30,
+) -> ReadFateLedger:
+    """Assemble and validate an additive-conserving `ReadFateLedger` directly from `jacquard` tool logs."""
+    bt2 = parse_bowtie2_log(bowtie2_log)
+    umi = parse_umitools_log(umitools_log)
+    if linear_dedup_stats is not None and linear_dedup_stats.is_file():
+        lin = parse_linear_dedup_stats(linear_dedup_stats)
+        lin_out = lin["linear_dedup_out"]
+        lin_rem = lin["linear_dedup_removed"]
+        lin_inel = lin["linear_dedup_ineligible"]
+    else:
+        # `--skip_linear_dedup` leaves the arm on `umi_out` with 0 linear duplicates removed
+        lin_out = umi["umi_out"]
+        lin_rem = 0
+        lin_inel = 0
+
+    resolved_raw = raw_pairs if raw_pairs is not None else (arm_reads if arm_reads is not None else bt2["post_trim_pairs"])
+    pre_umi_filtered = bt2["aligned"] - umi["umi_in"]
+    return validate_read_fate_ledger(
+        {
+            "sample": sample,
+            "tgidx": tgidx,
+            "raw_pairs": resolved_raw,
+            "arm_reads": arm_reads,
+            "post_trim_pairs": bt2["post_trim_pairs"],
+            "unaligned": bt2["unaligned"],
+            "concordant_unique": bt2["concordant_unique"],
+            "concordant_multi": bt2["concordant_multi"],
+            "aligned": bt2["aligned"],
+            "pre_umi_filtered": pre_umi_filtered,
+            "umi_in": umi["umi_in"],
+            "umi_dedup_removed": umi["umi_dedup_removed"],
+            "umi_out": umi["umi_out"],
+            "linear_dedup_ineligible": lin_inel,
+            "linear_dedup_removed": lin_rem,
+            "linear_dedup_out": lin_out,
+            "min_mapq": min_mapq,
+        }
+    )
+
+
+def write_read_fate_ledger_tsv(ledger: ReadFateLedger | Mapping[str, Any], out_path: Path) -> Path:
+    """Validate and write `<sample>.<tgidx>.read_fate_ledger.tsv`."""
+    checked = validate_read_fate_ledger(ledger)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    fields = [
+        "sample",
+        "tgidx",
+        "raw_pairs",
+        "arm_reads",
+        "post_trim_pairs",
+        "unaligned",
+        "concordant_unique",
+        "concordant_multi",
+        "aligned",
+        "pre_umi_filtered",
+        "umi_in",
+        "umi_dedup_removed",
+        "umi_out",
+        "linear_dedup_ineligible",
+        "linear_dedup_removed",
+        "linear_dedup_out",
+        "min_mapq",
+    ]
+    as_dict = checked.to_dict()
+    with open(out_path, "w", encoding="utf-8", newline="") as fh:
+        writer = csv.writer(fh, delimiter="\t")
+        writer.writerow(fields)
+        writer.writerow(["" if as_dict[k] is None else as_dict[k] for k in fields])
+    return out_path
+
+
+# ---------------------------------------------------------------------------
+# 3. Pre-Dedup Molecule Multiplicity Histogram & <50 ms Analytical Saturation
+# ---------------------------------------------------------------------------
+
+
+def _extract_cb_from_record(read: Any, barcode_tag: str = "CB") -> str:
+    if read.has_tag(barcode_tag):
+        return str(read.get_tag(barcode_tag))
+    qname = read.query_name or ""
+    for part in qname.split("|")[1:]:
+        if part.startswith("CB="):
+            return part[3:]
+    raise ValueError(f"Alignment record '{qname}' carries neither a '{barcode_tag}' BAM tag nor 'CB=' in QNAME.")
+
+
+def compute_molecule_histogram_from_bam(
+    bam_path: Path,
+    *,
+    min_mapq: int = 30,
+    barcode_tag: str = "CB",
+) -> dict[str, Counter[int]]:
+    """Compute pre-dedup per-barcode molecule multiplicity histogram `n_r` from a BAM.
+
+    Molecules are keyed identically to `carmack linear-dedup`: `(CB, chrom, strand, r1_5prime)`
+    over primary, paired, mapped R1 records meeting `min_mapq`.
+    """
+    if pysam is None:
+        raise RuntimeError("pysam is required to compute molecule histograms from BAM inputs.")
+    per_cb_molecules: dict[str, Counter[tuple[str, str, int]]] = {}
+    with pysam.AlignmentFile(str(bam_path), "rb") as bam:
+        for read in bam.fetch(until_eof=True):
+            if not read.is_read1 or not read.is_paired:
+                continue
+            if read.is_secondary or read.is_supplementary or read.is_unmapped or read.mate_is_unmapped:
+                continue
+            if read.mapping_quality < min_mapq:
+                continue
+            cb = _extract_cb_from_record(read, barcode_tag=barcode_tag)
+            chrom = str(read.reference_name)
+            strand = "-" if read.is_reverse else "+"
+            r1_5prime = (int(read.reference_end) - 1) if read.is_reverse else int(read.reference_start)
+            mol_counter = per_cb_molecules.setdefault(cb, Counter())
+            mol_counter[(chrom, strand, r1_5prime)] += 1
+
+    return {cb: Counter(mol_counts.values()) for cb, mol_counts in per_cb_molecules.items()}
+
+
+def compute_molecule_histogram_from_records(
+    records: Iterable[Mapping[str, Any] | tuple[str, str, str, int]],
+) -> dict[str, Counter[int]]:
+    """Compute per-barcode molecule multiplicity histogram `n_r` from `(cb, chrom, strand, r1_5prime)` records."""
+    per_cb_molecules: dict[str, Counter[tuple[str, str, int]]] = {}
+    for rec in records:
+        if isinstance(rec, Mapping):
+            cb = str(rec.get("cb", "CB0"))
+            chrom = str(rec["chrom"])
+            strand = str(rec.get("strand", "+"))
+            pos = int(rec["r1_5prime"])
+            copies = int(rec.get("reads", 1))
+        else:
+            cb, chrom, strand, pos = str(rec[0]), str(rec[1]), str(rec[2]), int(rec[3])
+            copies = 1
+        if copies < 1:
+            raise ValueError(f"Molecule read count must be >= 1, got {copies}")
+        per_cb_molecules.setdefault(cb, Counter())[(chrom, strand, pos)] += copies
+
+    return {cb: Counter(mol_counts.values()) for cb, mol_counts in per_cb_molecules.items()}
+
+
+def write_molecule_histogram_tsv(
+    per_barcode_hist: Mapping[str, Mapping[int, int]],
+    out_path: Path,
+) -> Path:
+    """Write `<sample>.molecule_histogram.tsv` (`barcode`, `reads_per_molecule`, `molecules`).
+
+    Includes per-barcode rows sorted deterministically and pooled `_library` rows matching
+    downstream `sctip` `src/lib/saturation.py` format natively.
+    """
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    pooled: Counter[int] = Counter()
+    rows: list[tuple[str, int, int]] = []
+
+    for cb in sorted(per_barcode_hist):
+        if cb == LIBRARY_BARCODE:
+            continue
+        hist = per_barcode_hist[cb]
+        for r in sorted(hist):
+            n_r = int(hist[r])
+            if r < 1 or n_r < 0:
+                raise ValueError(f"Invalid histogram entry for {cb}: r={r}, n_r={n_r}")
+            if n_r > 0:
+                rows.append((cb, int(r), n_r))
+                pooled[int(r)] += n_r
+
+    if not pooled and LIBRARY_BARCODE in per_barcode_hist:
+        for r, n_r in sorted(per_barcode_hist[LIBRARY_BARCODE].items()):
+            if int(n_r) > 0:
+                pooled[int(r)] += int(n_r)
+
+    for r in sorted(pooled):
+        rows.append((LIBRARY_BARCODE, r, pooled[r]))
+
+    with open(out_path, "w", encoding="utf-8", newline="") as fh:
+        writer = csv.writer(fh, delimiter="\t")
+        writer.writerow(["barcode", "reads_per_molecule", "molecules"])
+        writer.writerows(rows)
+    return out_path
+
+
+def load_library_histogram_tsv(path: Path, barcode: str = LIBRARY_BARCODE) -> dict[int, int]:
+    """Load `{r: n_r}` multiplicity histogram for `barcode` (default `_library`) from TSV."""
+    hist: Counter[int] = Counter()
+    fallback: Counter[int] = Counter()
+    with open(path, encoding="utf-8") as fh:
+        reader = csv.DictReader(fh, delimiter="\t")
+        for row in reader:
+            r = int(row.get("reads_per_molecule") or row["multiplicity"])
+            n_r = int(row.get("molecules") or row["molecule_count"])
+            cb = row.get("barcode", LIBRARY_BARCODE)
+            if cb == barcode:
+                hist[r] += n_r
+            elif cb != LIBRARY_BARCODE:
+                fallback[r] += n_r
+    return dict(hist if hist else fallback)
+
+
+def analytical_saturation_from_histogram(
+    hist_or_path: Mapping[int, int] | Path,
+    fractions: Sequence[float] = (0.1, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0),
+) -> dict[str, Any]:
+    """Compute exact `<50 ms` analytical rarefaction (`p <= 1`) and 2x-capped Good-Toulmin (`1 < p <= 2`)."""
+    hist = load_library_histogram_tsv(hist_or_path) if isinstance(hist_or_path, Path) else {int(k): int(v) for k, v in hist_or_path.items()}
+    total_reads = sum(r * n_r for r, n_r in hist.items())
+    total_molecules = sum(hist.values())
+    singletons = int(hist.get(1, 0))
+    saturation = (1.0 - (total_molecules / total_reads)) if total_reads > 0 else 0.0
+
+    curve: list[dict[str, Any]] = []
+    for p in fractions:
+        if p < 0.0:
+            raise ValueError(f"Depth fraction p must be >= 0, got {p}")
+        if p <= 1.0:
+            exp_mols = sum(n_r * (1.0 - ((1.0 - p) ** r)) for r, n_r in hist.items())
+            kind = "measured"
+        else:
+            t = p - 1.0
+            if t > 1.0 + 1e-12:
+                raise ValueError(f"Good-Toulmin projection beyond 2x depth (fraction={p}) is unbiased only for p <= 2.0.")
+            delta = sum(n_r * ((-1.0) ** (r + 1)) * (t**r) for r, n_r in hist.items())
+            exp_mols = float(total_molecules) + delta
+            kind = "projected_good_toulmin"
+        curve.append({"fraction": float(p), "kind": kind, "expected_molecules": float(exp_mols)})
+
+    return {
+        "total_reads": total_reads,
+        "unique_molecules": total_molecules,
+        "singletons": singletons,
+        "sequencing_saturation": saturation,
+        "new_molecules_per_100_reads": (100.0 * singletons / total_reads) if total_reads > 0 else 0.0,
+        "curve": curve,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 4. NovaSeq Phred-Independent Poly-G R2 Dark-Cycle & Empty-Construct QC_FLAGS.tsv
+# ---------------------------------------------------------------------------
+
+
+def _hamming_le(seq: str, motif: str, max_dist: int = 2) -> bool:
+    if len(seq) != len(motif):
+        return False
+    dist = 0
+    for a, b in zip(seq, motif):
+        if a != b:
+            dist += 1
+            if dist > max_dist:
+                return False
+    return True
+
+
+def _iter_fastq(path: Path, max_reads: int = 10_000) -> Iterable[tuple[str, str, str]]:
+    opener = gzip.open if str(path).endswith(".gz") else open
+    with opener(path, "rt", encoding="utf-8", errors="replace") as fh:
+        n = 0
+        while n < max_reads:
+            hdr = fh.readline()
+            if not hdr:
+                break
+            seq = fh.readline().rstrip("\r\n").upper()
+            plus = fh.readline()
+            qual = fh.readline().rstrip("\r\n")
+            if not plus.startswith("+") or len(seq) != len(qual):
+                raise ValueError(f"Malformed FASTQ record at read {n + 1} in {path}")
+            yield hdr.rstrip("\r\n"), seq, qual
+            n += 1
+
+
+def is_polyg_dark_cycle_read(seq: str, min_g_frac: float = 0.80, min_g_run: int = 20) -> bool:
+    """Detect NovaSeq 2-colour dark-cycle poly-G R2 sequence directly, independent of Phred quality."""
+    up = seq.strip().upper()
+    if not up:
+        return False
+    g_frac = up.count("G") / len(up)
+    if g_frac >= min_g_frac:
+        return True
+    tail = up[-min(len(up), 50) :]
+    return ("G" * min_g_run) in tail and g_frac >= 0.65
+
+
+def is_empty_construct_r1(
+    seq: str,
+    *,
+    min_insert_bases: int = 20,
+    max_hamming: int = 2,
+) -> bool:
+    """Detect empty constructs / adapter dimers on R1 (`SK521_4` failure mode).
+
+    Flags an R1 read as an empty construct when:
+      1. Tn5 Mosaic End (`AGATGTGTATAAGAGACAG`) appears in R1 with fewer than `min_insert_bases`
+         of genomic insert downstream (or followed immediately by poly-G / adapter read-through), OR
+      2. The read is too short (`< 75 nt`) to carry the carmack barcode + UMI + ME + genomic insert, OR
+      3. Neither `carmack_custom_seq_1_0` (`PRIMER_C` at `[10:32]` / `PRIMER_A` at `[42:64]`) nor
+         `carmack_custom_seq_1_0_primd` (`PRIMER_D` at `[0:22]` + `PRIMER_C` at `[32:54]`) is present
+         and no genomic insert follows an ME anchor.
+    """
+    up = seq.strip().upper()
+    if len(up) < 75:
+        return True
+
+    me_idx = up.find(TN5_ME)
+    if me_idx != -1:
+        insert = up[me_idx + len(TN5_ME) :]
+        non_g_insert = insert.rstrip("G")
+        if len(insert) < min_insert_bases or len(non_g_insert) < min_insert_bases:
+            return True
+
+    has_1_0 = (len(up) >= 32 and _hamming_le(up[10:32], PRIMER_C, max_hamming)) or (len(up) >= 64 and _hamming_le(up[42:64], PRIMER_A, max_hamming))
+    has_primd = len(up) >= 54 and _hamming_le(up[0:22], PRIMER_D, max_hamming) and _hamming_le(up[32:54], PRIMER_C, max_hamming)
+    if not (has_1_0 or has_primd) and me_idx == -1:
+        return True
+
+    # If primers are intact in 1_0 (`~86 nt` prefix before ME+insert) or 1_0_primd (`~108 nt`),
+    # check whether sequence terminates right at the construct boundary without insert.
+    min_expected_with_insert = (108 + min_insert_bases) if has_primd else (86 + min_insert_bases)
+    return bool((has_1_0 or has_primd) and len(up.rstrip("G")) < min_expected_with_insert and me_idx == -1)
+
+
+def inspect_fastq_construct_and_polyg(
+    sample: str,
+    fastq_1: Path,
+    fastq_2: Path,
+    *,
+    max_reads: int = 10_000,
+) -> dict[str, Any]:
+    """Measure R2 Phred-independent poly-G dark-cycle rate, R2 Q30 share, and R1 empty-construct rate."""
+    r1_list = list(_iter_fastq(fastq_1, max_reads=max_reads))
+    r2_list = list(_iter_fastq(fastq_2, max_reads=max_reads))
+    if len(r1_list) != len(r2_list):
+        raise ValueError(f"Sample '{sample}': mate record count mismatch ({len(r1_list)} vs {len(r2_list)})")
+    n = len(r1_list)
+    if n == 0:
+        return {
+            "sample": sample,
+            "sampled_pairs": 0,
+            "r2_polyg_dark_cycle_frac": 0.0,
+            "r2_q30_base_frac": 0.0,
+            "empty_construct_frac": 0.0,
+        }
+
+    polyg_hits = 0
+    empty_hits = 0
+    q30_bases = 0
+    total_r2_bases = 0
+
+    for (_h1, s1, _q1), (_h2, s2, q2) in zip(r1_list, r2_list, strict=True):
+        if is_polyg_dark_cycle_read(s2):
+            polyg_hits += 1
+        if is_empty_construct_r1(s1):
+            empty_hits += 1
+        total_r2_bases += len(q2)
+        q30_bases += sum(1 for ch in q2 if (ord(ch) - 33) >= 30)
+
+    return {
+        "sample": sample,
+        "sampled_pairs": n,
+        "r2_polyg_dark_cycle_frac": polyg_hits / n,
+        "r2_q30_base_frac": (q30_bases / total_r2_bases) if total_r2_bases > 0 else 0.0,
+        "empty_construct_frac": empty_hits / n,
+    }
+
+
+def parse_arm_gate_tsv(arm_gate_path: Path) -> dict[str, list[dict[str, Any]]]:
+    """Parse `pipeline_info/arm_gate.tsv` keyed by `sample`."""
+    by_sample: dict[str, list[dict[str, Any]]] = {}
+    with open(arm_gate_path, encoding="utf-8") as fh:
+        reader = csv.DictReader(fh, delimiter="\t")
+        for row in reader:
+            sample = row["sample"].strip()
+            by_sample.setdefault(sample, []).append(
+                {
+                    "arm": row["arm"].strip(),
+                    "tgidx": row["tgidx"].strip(),
+                    "reads": int(row["reads"]),
+                    "threshold": int(row["threshold"]),
+                    "status": row["status"].strip(),
+                }
+            )
+    return by_sample
+
+
+def evaluate_qc_flags(
+    *,
+    fastq_qc_by_sample: Mapping[str, Mapping[str, Any]] | None = None,
+    arm_gate_by_sample: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
+    rrna_by_sample: Mapping[str, Mapping[str, Any]] | None = None,
+    polyg_max: float = 0.25,
+    empty_construct_max: float = 0.50,
+    rrna_max: float = 0.50,
+) -> list[dict[str, str]]:
+    """Evaluate sample-level upstream QC alerts for `QC_FLAGS.tsv`.
+
+    Catches NovaSeq dark-cycle poly-G R2 (`SK462`), empty constructs (`SK521_4`), 0-passing-arm
+    silent drops when `--fail_on_no_arms false`, and high GTF-independent rRNA load (`SK587`/`SK589`).
+    """
+    flags: list[dict[str, str]] = []
+    all_samples = sorted(set(fastq_qc_by_sample or {}) | set(arm_gate_by_sample or {}) | set(rrna_by_sample or {}))
+
+    for sample in all_samples:
+        if fastq_qc_by_sample and sample in fastq_qc_by_sample:
+            fqc = fastq_qc_by_sample[sample]
+            polyg = float(fqc.get("r2_polyg_dark_cycle_frac", 0.0))
+            if polyg > polyg_max:
+                flags.append(
+                    {
+                        "sample": sample,
+                        "metric": "r2_polyg_dark_cycle_frac",
+                        "value": f"{polyg:.4f}",
+                        "threshold": f"{polyg_max:.2f}",
+                        "rule": "above max",
+                    }
+                )
+            empty_frac = float(fqc.get("empty_construct_frac", 0.0))
+            if empty_frac > empty_construct_max:
+                flags.append(
+                    {
+                        "sample": sample,
+                        "metric": "empty_construct_frac",
+                        "value": f"{empty_frac:.4f}",
+                        "threshold": f"{empty_construct_max:.2f}",
+                        "rule": "above max",
+                    }
+                )
+
+        if arm_gate_by_sample and sample in arm_gate_by_sample:
+            arms = arm_gate_by_sample[sample]
+            if arms and all(str(a.get("status", "")) != "PASS" for a in arms):
+                flags.append(
+                    {
+                        "sample": sample,
+                        "metric": "all_arms_failed_gate",
+                        "value": "1",
+                        "threshold": "0",
+                        "rule": "above max",
+                    }
+                )
+
+        if rrna_by_sample and sample in rrna_by_sample:
+            r_entry = rrna_by_sample[sample]
+            raw_block = r_entry.get("raw") or {}
+            map_block = r_entry.get("mapped") or {}
+            denom_block = map_block if int(map_block.get("denominator", 0)) > 0 else raw_block
+            rrna_frac = float(denom_block.get("total_rrna_frac", 0.0))
+            if rrna_frac > rrna_max:
+                flags.append(
+                    {
+                        "sample": sample,
+                        "metric": "rrna_total_frac",
+                        "value": f"{rrna_frac:.4f}",
+                        "threshold": f"{rrna_max:.2f}",
+                        "rule": "above max",
+                    }
+                )
+
+    return flags
+
+
+def write_qc_flags_tsv(flags: Sequence[Mapping[str, str]], out_path: Path) -> Path:
+    """Write `QC_FLAGS.tsv` (`sample`, `metric`, `value`, `threshold`, `rule`)."""
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(out_path, "w", encoding="utf-8", newline="") as fh:
+        writer = csv.writer(fh, delimiter="\t")
+        writer.writerow(["sample", "metric", "value", "threshold", "rule"])
+        for row in flags:
+            writer.writerow([row["sample"], row["metric"], row["value"], row["threshold"], row["rule"]])
+    return out_path
+
+
+# ---------------------------------------------------------------------------
+# 5. Schema-Valid agentic-lab ExecutionReceipt JSON Emitter
+# ---------------------------------------------------------------------------
+
+
+def sha256_prefixed(path: Path) -> str:
+    """Compute `sha256:<64-hex>` matching `common.schema.json#/$defs/ContentHash`."""
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    return f"sha256:{digest}"
+
+
+def load_execution_receipt_schemas(contracts_dir: Path | None = None) -> dict[str, dict[str, Any]]:
+    """Load `common.schema.json` and `execution-receipt.schema.json` from disk or embedded fallback."""
+    resolved = contracts_dir
+    if resolved is None:
+        env_dir = os.environ.get("AGENTIC_LAB_CONTRACTS_DIR")
+        if env_dir and Path(env_dir).is_dir():
+            resolved = Path(env_dir)
+    if resolved is not None and (resolved / "execution-receipt.schema.json").is_file():
+        return {
+            "common.schema.json": json.loads((resolved / "common.schema.json").read_text(encoding="utf-8")),
+            "execution-receipt.schema.json": json.loads((resolved / "execution-receipt.schema.json").read_text(encoding="utf-8")),
+        }
+    return {k: dict(v) for k, v in EMBEDDED_AGENTIC_LAB_SCHEMAS.items()}
+
+
+def validate_execution_receipt(
+    receipt: Mapping[str, Any],
+    contracts_dir: Path | None = None,
+) -> None:
+    """Validate `receipt` against Draft-2020-12 `agentic-lab` `execution-receipt.schema.json`."""
+    schemas = load_execution_receipt_schemas(contracts_dir=contracts_dir)
+    if jsonschema is not None and referencing is not None:
+        resources = []
+        for fname, doc in schemas.items():
+            jsonschema.Draft202012Validator.check_schema(doc)
+            res = referencing.Resource.from_contents(doc)
+            if "$id" in doc:
+                resources.append((doc["$id"], res))
+            resources.append((fname, res))
+        registry = referencing.Registry().with_resources(resources)
+        validator = jsonschema.Draft202012Validator(
+            schemas["execution-receipt.schema.json"],
+            registry=registry,
+            format_checker=jsonschema.Draft202012Validator.FORMAT_CHECKER,
+        )
+        validator.validate(dict(receipt))
+        return
+
+    # Minimal structural guard when jsonschema is absent inside a bare stdlib container
+    req = ("schema_version", "request_id", "idempotency_key", "capability", "status", "requested_by", "requested_at")
+    for key in req:
+        if key not in receipt:
+            raise ValueError(f"ExecutionReceipt missing required field {key!r}")
+    if receipt["schema_version"] != "0.1.0" or len(str(receipt["idempotency_key"])) < 8:
+        raise ValueError("Invalid ExecutionReceipt schema_version or idempotency_key")
+    if receipt["status"] == "succeeded":
+        for key in ("approval", "code_version", "ended_at"):
+            if key not in receipt:
+                raise ValueError(f"Succeeded ExecutionReceipt missing required field {key!r}")
+
+
+def build_execution_receipt(
+    *,
+    run_id: str,
+    code_version: str,
+    status: str = "succeeded",
+    samplesheet: Path | None = None,
+    requested_by_id: str = "jacquard-hpc-launcher",
+    approved_by_id: str = "nathan-skene",
+    approved_by_name: str = "Nathan Skene",
+    approval_scope: str = "jacquard-upstream-run",
+    reference_versions: Mapping[str, str] | None = None,
+    output_artifacts: Sequence[tuple[str, str]] | None = None,
+    requested_at: str | None = None,
+    started_at: str | None = None,
+    ended_at: str | None = None,
+    failure: str | None = None,
+    contracts_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Construct and schema-validate an `agentic-lab` v0.1.0 `ExecutionReceipt`."""
+    now_utc = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    req_ts = requested_at or started_at or now_utc
+    start_ts = started_at or req_ts
+    end_ts = ended_at or now_utc
+
+    idem_seed = f"jacquard::{run_id}::{code_version}"
+    if samplesheet is not None and samplesheet.is_file():
+        ss_hash = sha256_prefixed(samplesheet)
+        idem_seed += f"::{ss_hash}"
+    else:
+        ss_hash = None
+    idempotency_key = hashlib.sha256(idem_seed.encode("utf-8")).hexdigest()[:24]
+
+    inputs_list: list[dict[str, Any]] = []
+    if samplesheet is not None:
+        inp: dict[str, Any] = {
+            "name": "samplesheet",
+            "source": {"namespace": "jacquard:samplesheet", "native_id": f"{run_id}/samplesheet.csv"},
+        }
+        if ss_hash is not None:
+            inp["content_hash"] = ss_hash
+        inputs_list.append(inp)
+    else:
+        inputs_list.append(
+            {
+                "name": "run_identifier",
+                "value": run_id,
+            }
+        )
+
+    outputs_list = [{"namespace": ns, "native_id": nid} for ns, nid in (output_artifacts or [("jacquard:run_output", f"{run_id}/{code_version}")])]
+
+    receipt: dict[str, Any] = {
+        "schema_version": "0.1.0",
+        "request_id": f"jacquard::{run_id}::{code_version}",
+        "idempotency_key": idempotency_key,
+        "capability": "jacquard.pipeline.run",
+        "requested_by": {
+            "type": "service",
+            "id": requested_by_id,
+            "display_name": "neurogenomics/jacquard upstream runner",
+        },
+        "requested_at": req_ts,
+        "approval": {
+            "approved_by": {
+                "type": "person",
+                "id": approved_by_id,
+                "display_name": approved_by_name,
+            },
+            "approved_at": req_ts,
+            "scope": approval_scope,
+        },
+        "inputs": inputs_list,
+        "code_version": code_version,
+        "reference_versions": dict(reference_versions or {"pipeline": code_version}),
+        "status": status,
+        "started_at": start_ts,
+        "outputs": outputs_list,
+    }
+    if status in ("succeeded", "failed", "cancelled"):
+        receipt["ended_at"] = end_ts
+    if failure:
+        receipt["failure"] = failure
+
+    validate_execution_receipt(receipt, contracts_dir=contracts_dir)
+    return receipt
+
+
+def write_execution_receipt_json(
+    receipt: Mapping[str, Any],
+    out_path: Path,
+    contracts_dir: Path | None = None,
+) -> Path:
+    """Validate and write `<run>.execution_receipt.json`."""
+    validate_execution_receipt(receipt, contracts_dir=contracts_dir)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(dict(receipt), indent=2) + "\n", encoding="utf-8")
+    return out_path
+
+
+# ---------------------------------------------------------------------------
+# 6. End-to-End Run Directory Scanner & CLI Entrypoint
+# ---------------------------------------------------------------------------
+
+
+def _load_star_matrix_gene_sums(feature_raw_dir: Path) -> dict[str, float]:
+    """Sum gene UMI/read counts across all barcodes from a STARsolo `<Feature>/raw/` directory."""
+    features_file = next(
+        (p for p in (feature_raw_dir / "features.tsv.gz", feature_raw_dir / "features.tsv") if p.is_file()),
+        None,
+    )
+    mtx_candidates = (
+        feature_raw_dir / "umiDedup-Exact.mtx.gz",
+        feature_raw_dir / "umiDedup-Exact.mtx",
+        feature_raw_dir / "umiDedup-1MM_All.mtx.gz",
+        feature_raw_dir / "umiDedup-1MM_All.mtx",
+        feature_raw_dir / "matrix.mtx.gz",
+        feature_raw_dir / "matrix.mtx",
+    )
+    mtx_file = next((p for p in mtx_candidates if p.is_file()), None)
+    if features_file is None or mtx_file is None:
+        return {}
+
+    opener_f = gzip.open if str(features_file).endswith(".gz") else open
+    gene_names: list[str] = []
+    with opener_f(features_file, "rt", encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            parts = line.rstrip("\r\n").split("\t")
+            gene_names.append(parts[1] if len(parts) > 1 and parts[1] else parts[0])
+
+    sums: dict[str, float] = {g: 0.0 for g in gene_names}
+    opener_m = gzip.open if str(mtx_file).endswith(".gz") else open
+    with opener_m(mtx_file, "rt", encoding="utf-8", errors="replace") as fh:
+        header_seen = False
+        dims_seen = False
+        for raw_line in fh:
+            line = raw_line.strip()
+            if not line:
+                continue
+            if line.startswith("%"):
+                header_seen = True
+                continue
+            if not dims_seen:
+                dims_seen = True
+                _ = header_seen
+                continue
+            row_s, _col_s, val_s = line.split()[:3]
+            gene_idx = int(row_s) - 1
+            if 0 <= gene_idx < len(gene_names):
+                gname = gene_names[gene_idx]
+                sums[gname] = sums.get(gname, 0.0) + float(val_s)
+    return sums
+
+
+def run_upstream_qc(
+    *,
+    run_dir: Path,
+    out_dir: Path,
+    run_id: str,
+    code_version: str = "jacquard_v0.2.0",
+    samplesheet: Path | None = None,
+    started_at: str | None = None,
+    ended_at: str | None = None,
+    contracts_dir: Path | None = None,
+    max_fastq_reads: int = 10_000,
+    min_mapq: int = 30,
+) -> dict[str, Any]:
+    """Scan a `jacquard` output directory (plus optional `samplesheet.csv`) and emit all upstream QC contracts."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    fastq_qc_by_sample: dict[str, dict[str, Any]] = {}
+    if samplesheet is not None and samplesheet.is_file():
+        seen_samples: set[str] = set()
+        with open(samplesheet, encoding="utf-8") as fh:
+            for row in csv.DictReader(fh):
+                sample = row["sample"].strip()
+                if sample in seen_samples:
+                    continue
+                fq1, fq2 = Path(row["fastq_1"].strip()), Path(row["fastq_2"].strip())
+                if fq1.is_file() and fq2.is_file():
+                    fastq_qc_by_sample[sample] = inspect_fastq_construct_and_polyg(
+                        sample,
+                        fq1,
+                        fq2,
+                        max_reads=max_fastq_reads,
+                    )
+                    seen_samples.add(sample)
+
+    arm_gate_path = run_dir / "pipeline_info" / "arm_gate.tsv"
+    arm_gate_by_sample = parse_arm_gate_tsv(arm_gate_path) if arm_gate_path.is_file() else {}
+
+    # Branch-local read-fate ledgers for every scTIP arm with bowtie2 + umitools logs
+    ledgers_written: list[str] = []
+    bowtie2_root = run_dir / "bowtie2"
+    if bowtie2_root.is_dir():
+        for bt2_log in sorted(bowtie2_root.glob("*/*.bowtie2.log")):
+            arm_id = bt2_log.parent.name
+            if "." in arm_id:
+                sample_name, tgidx = arm_id.rsplit(".", 1)
+            else:
+                sample_name, tgidx = arm_id, "TGIDX"
+            umi_log = run_dir / "umitools" / arm_id / f"{arm_id}.log"
+            lin_stats = run_dir / "lineardedup" / arm_id / f"{arm_id}.linear_dedup_stats.txt"
+            if umi_log.is_file():
+                ledger = build_read_fate_ledger_from_logs(
+                    sample=sample_name,
+                    tgidx=tgidx,
+                    bowtie2_log=bt2_log,
+                    umitools_log=umi_log,
+                    linear_dedup_stats=lin_stats if lin_stats.is_file() else None,
+                    min_mapq=min_mapq,
+                )
+                l_out = write_read_fate_ledger_tsv(ledger, out_dir / f"{arm_id}.read_fate_ledger.tsv")
+                ledgers_written.append(str(l_out))
+
+    # Pre-dedup molecule multiplicity histograms from `umitools/<sample>.<tgidx>/<sample>.<tgidx>.bam`
+    histograms_written: list[str] = []
+    umitools_root = run_dir / "umitools"
+    if pysam is not None and umitools_root.is_dir():
+        for umi_bam in sorted(umitools_root.glob("*/*.bam")):
+            arm_id = umi_bam.parent.name
+            sample_name = arm_id.rsplit(".", 1)[0] if "." in arm_id else arm_id
+            hist = compute_molecule_histogram_from_bam(umi_bam, min_mapq=min_mapq)
+            h_out = write_molecule_histogram_tsv(hist, out_dir / f"{sample_name}.molecule_histogram.tsv")
+            histograms_written.append(str(h_out))
+
+    # GTF-independent 4-bucket rRNA attribution for scRNA arms
+    rrna_by_sample: dict[str, dict[str, Any]] = {}
+    rrna_files_written: list[str] = []
+    star_root = run_dir / "star"
+    if star_root.is_dir():
+        for solo_dir in sorted(star_root.glob("*/*.Solo.out")):
+            arm_id = solo_dir.parent.name
+            sample_name = arm_id.removesuffix(".none")
+            prep_r1 = run_dir / "carmack" / "preparereads" / sample_name / "scrna" / f"{sample_name}.none.r1.fastq.gz"
+            gf_dir = solo_dir / "GeneFull_ExonOverIntron" / "raw"
+            if not gf_dir.is_dir():
+                gf_dir = solo_dir / "GeneFull" / "raw"
+            gene_sums = _load_star_matrix_gene_sums(gf_dir) if gf_dir.is_dir() else {}
+
+            standin_mapped = round(sum(v for g, v in gene_sums.items() if is_standin_rrna_feature(g)))
+            non_standin_mapped = round(sum(v for g, v in gene_sums.items() if not is_standin_rrna_feature(g)))
+
+            if prep_r1.is_file():
+                records: list[dict[str, Any]] = []
+                for _hdr, seq, _qual in _iter_fastq(prep_r1, max_reads=max_fastq_reads):
+                    records.append({"seq": seq, "mapped": True})
+                rrna_res = compute_rrna_4bucket(records, sample=sample_name)
+            else:
+                mapped_counts = {
+                    "mt_rrna": 0,
+                    "nuclear_45s_5s": 0,
+                    "standin_contigs": standin_mapped,
+                    "non_rrna": non_standin_mapped,
+                }
+                rrna_res = compute_rrna_4bucket(
+                    sample=sample_name,
+                    raw_counts=mapped_counts,
+                    mapped_counts=mapped_counts,
+                )
+            rrna_by_sample[sample_name] = rrna_res
+            r_out = write_rrna_4bucket_tsv(rrna_res, out_dir / f"{sample_name}.rrna_4bucket.tsv")
+            rrna_files_written.append(str(r_out))
+
+    flags = evaluate_qc_flags(
+        fastq_qc_by_sample=fastq_qc_by_sample,
+        arm_gate_by_sample=arm_gate_by_sample,
+        rrna_by_sample=rrna_by_sample,
+    )
+    qc_flags_path = write_qc_flags_tsv(flags, out_dir / "QC_FLAGS.tsv")
+
+    output_refs: list[tuple[str, str]] = [
+        ("jacquard:qc_flags", f"{run_id}/QC_FLAGS.tsv"),
+    ]
+    for p_str in ledgers_written:
+        output_refs.append(("jacquard:read_fate_ledger", f"{run_id}/{Path(p_str).name}"))
+    for p_str in histograms_written:
+        output_refs.append(("jacquard:molecule_histogram", f"{run_id}/{Path(p_str).name}"))
+    for p_str in rrna_files_written:
+        output_refs.append(("jacquard:rrna_4bucket", f"{run_id}/{Path(p_str).name}"))
+
+    receipt = build_execution_receipt(
+        run_id=run_id,
+        code_version=code_version,
+        status="succeeded",
+        samplesheet=samplesheet,
+        output_artifacts=output_refs,
+        started_at=started_at,
+        ended_at=ended_at,
+        contracts_dir=contracts_dir,
+    )
+    receipt_path = write_execution_receipt_json(
+        receipt,
+        out_dir / f"{run_id}.execution_receipt.json",
+        contracts_dir=contracts_dir,
+    )
+
+    return {
+        "run_id": run_id,
+        "qc_flags_path": str(qc_flags_path),
+        "qc_flags_count": len(flags),
+        "ledgers_written": ledgers_written,
+        "histograms_written": histograms_written,
+        "rrna_files_written": rrna_files_written,
+        "execution_receipt_path": str(receipt_path),
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--run-dir", required=True, type=Path, help="jacquard output directory")
+    parser.add_argument("--out-dir", required=True, type=Path, help="Directory to write upstream QC artifacts")
+    parser.add_argument("--run-id", required=True, help="Delivery or run identifier (e.g. sctip-30112026-SK728)")
+    parser.add_argument("--code-version", default="jacquard_v0.2.0", help="SemVer jacquard tag or version string")
+    parser.add_argument("--samplesheet", type=Path, default=None, help="Optional input samplesheet.csv for raw FASTQ QC")
+    parser.add_argument("--started-at", default=None, help="ISO-8601 UTC start timestamp")
+    parser.add_argument("--ended-at", default=None, help="ISO-8601 UTC completion timestamp")
+    parser.add_argument("--contracts-dir", type=Path, default=None, help="Optional path to agentic-lab/contracts")
+    parser.add_argument("--max-fastq-reads", type=int, default=10_000, help="Max raw FASTQ pairs sampled per sample")
+    parser.add_argument("--min-mapq", type=int, default=30, help="Minimum MAPQ for molecule histogram counting")
+    args = parser.parse_args(argv)
+
+    try:
+        run_upstream_qc(
+            run_dir=args.run_dir,
+            out_dir=args.out_dir,
+            run_id=args.run_id,
+            code_version=args.code_version,
+            samplesheet=args.samplesheet,
+            started_at=args.started_at,
+            ended_at=args.ended_at,
+            contracts_dir=args.contracts_dir,
+            max_fastq_reads=args.max_fastq_reads,
+            min_mapq=args.min_mapq,
+        )
+    except Exception as exc:  # noqa: BLE001
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -84,3 +84,14 @@ def test_main_reports_the_offending_read_and_exits_non_zero(tmp_path, capsys):
 
     assert exit_code == 1
     assert qname in capsys.readouterr().err
+
+
+def test_empty_bare_read_id_is_rejected():
+    with pytest.raises(ValueError, match="empty or whitespace"):
+        tag_qname_to_bam.qname_tags(f"|CB={BARCODE}|UR={UMI}")
+
+
+def test_conflicting_duplicate_cb_fields_are_rejected():
+    with pytest.raises(ValueError, match="conflicting"):
+        tag_qname_to_bam.qname_tags(f"{READ_ID}|CB={BARCODE}|CB={'A' * 30}|UR={UMI}")
+
