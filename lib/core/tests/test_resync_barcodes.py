@@ -113,4 +113,3 @@ def test_duplicate_read_id_in_trimmed_reads_is_an_error(tmp_path):
 def test_bare_mate_suffix_without_read_id_is_rejected():
     with pytest.raises(ValueError, match="names no read"):
         resync_barcodes.read_id(b"@/1\n")
-

@@ -94,4 +94,3 @@ def test_empty_bare_read_id_is_rejected():
 def test_conflicting_duplicate_cb_fields_are_rejected():
     with pytest.raises(ValueError, match="conflicting"):
         tag_qname_to_bam.qname_tags(f"{READ_ID}|CB={BARCODE}|CB={'A' * 30}|UR={UMI}")
-
