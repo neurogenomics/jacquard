@@ -1,0 +1,2933 @@
+{
+  "assay_hazards": {
+    "canonical_standin_rrna_prefixes": [
+      "FP671120.",
+      "FP236383.",
+      "MTRNR2L",
+      "AC105402.3",
+      "Gm42418",
+      "AY036118"
+    ],
+    "combined_reference_prefixes": [
+      "GRCh38_",
+      "hg38_",
+      "mm10___",
+      "mm10_",
+      "GRCm38_",
+      "GRCm39_"
+    ],
+    "hazards": [
+      {
+        "applies_to_assays": [
+          "scrna",
+          "multiome"
+        ],
+        "applies_to_references": [
+          "GRCh38-2020-A",
+          "GRCh38-and-mm10-2020-A"
+        ],
+        "category": "reference_annotation",
+        "enforced_in_repos": [
+          "neurogenomics/jacquard",
+          "neurogenomics/sctip",
+          "neurogenomics/tipseq-eval"
+        ],
+        "id": "grch38-10x-rrna-standins",
+        "required_prefixes": [
+          "FP671120.",
+          "FP236383.",
+          "MTRNR2L",
+          "AC105402.3"
+        ],
+        "severity": "high",
+        "summary": "Unannotated 10x human GTF rRNA/NUMT stand-in features absorb rRNA reads and depress Gene/GeneFull exonic ratios unless masked.",
+        "verification": "Every consumer's stand-in prefix list must include all four human families after genome-prefix stripping."
+      },
+      {
+        "applies_to_assays": [
+          "scrna",
+          "multiome"
+        ],
+        "applies_to_references": [
+          "GRCh38-and-mm10-2020-A"
+        ],
+        "category": "reference_annotation",
+        "enforced_in_repos": [
+          "neurogenomics/jacquard",
+          "neurogenomics/sctip",
+          "neurogenomics/tipseq-eval"
+        ],
+        "id": "mm10-gm42418-human-18s-sponge",
+        "required_prefixes": [
+          "Gm42418",
+          "AY036118"
+        ],
+        "severity": "high",
+        "summary": "Mouse 18S-related annotations Gm42418 and AY036118 attract >80% of mouse-labelled nuclear exonic (Gene) counts inside human cells on combined human+mouse references.",
+        "verification": "Mask Gm42418 and AY036118 alongside human stand-ins before computing exonic ratios or species-purity metrics on Gene matrices."
+      },
+      {
+        "applies_to_assays": [
+          "multiome"
+        ],
+        "applies_to_references": [],
+        "category": "wetlab_chemistry",
+        "enforced_in_repos": [
+          "neurogenomics/sctip",
+          "neurogenomics/tipseq-eval",
+          "neurogenomics/tipseq-barcode-atlas"
+        ],
+        "id": "unseparated-multiome-tgidxless-chromatin-cdna",
+        "required_prefixes": [],
+        "severity": "high",
+        "summary": "Joint dT + random-hexamer RT without pre-hexamer T7 transcript separation floods TGIDX=NONE with internal antisense chromatin cDNA that already lacks TGIDX, so post-RT TGIDX bead capture cannot clean the unbound RNA fraction.",
+        "verification": "Require independent masked nuclear exonic UMI floor (>=25) and Gene/GeneFull ratio before certifying paired multiome expression; otherwise label barcode_linked."
+      },
+      {
+        "applies_to_assays": [
+          "sctip",
+          "bulktip_umi"
+        ],
+        "applies_to_references": [],
+        "category": "software_boundary",
+        "enforced_in_repos": [
+          "neurogenomics/carmack"
+        ],
+        "id": "umi-tools-1-1-6-mixed-length-crash",
+        "required_prefixes": [],
+        "severity": "high",
+        "summary": "Fixed-width 12-nt padding/truncation of 10..13 nt early-UMI oligo indels causes 4-to-1 molecule collisions, while passing mixed-length UMIs directly to umi_tools 1.1.6 crashes Cython edit_distance under NumPy 2.x.",
+        "verification": "Preserve raw observed UMI sequences in carmack UmiExtractor and deduplicate variable-length UMIs with carmack.umi.umi_dedup.cluster_variable_length_umis; refuse variable-length UMIs in fixed-width STARsolo ScrnaWriter."
+      },
+      {
+        "applies_to_assays": [
+          "scrna",
+          "multiome"
+        ],
+        "applies_to_references": [],
+        "category": "software_boundary",
+        "enforced_in_repos": [
+          "neurogenomics/jacquard"
+        ],
+        "id": "partial-seed-rrna-undercount",
+        "required_prefixes": [],
+        "severity": "high",
+        "summary": "Short sparse 20-mer rRNA seed lists miss >95% of human 28S windows and invert high-45S condition rankings; prepared FASTQs must never be tallied under mapped denominators.",
+        "verification": "Screen paired R1+R2 reads against full-length human and mouse mature 18S/5.8S/28S/5S/12S/16S 31-mers and keep raw, prepared_star_input, and mapped denominators distinct."
+      },
+      {
+        "applies_to_assays": [
+          "sctip",
+          "bulktip",
+          "bulktip_umi",
+          "cutandtag"
+        ],
+        "applies_to_references": [],
+        "category": "metadata_ingestion",
+        "enforced_in_repos": [
+          "neurogenomics/jacquard",
+          "neurogenomics/sample-catalogue"
+        ],
+        "id": "negative-control-carries-target-antibody",
+        "required_prefixes": [],
+        "severity": "medium",
+        "summary": "Bench metadata sheets can label a sample or condition 'negative' / 'no_ab' while still listing 'CTCF' or another antibody in primary-antibody.",
+        "verification": "Never infer negative-control status from primary-antibody alone; emit negative_control_carries_antibody in QC_FLAGS.tsv when sample/condition and antibody conflict."
+      },
+      {
+        "applies_to_assays": [
+          "sctip",
+          "scrna",
+          "multiome",
+          "bulktip",
+          "bulktip_umi"
+        ],
+        "applies_to_references": [],
+        "category": "metadata_ingestion",
+        "enforced_in_repos": [
+          "neurogenomics/jacquard",
+          "neurogenomics/tipseq-barcode-atlas"
+        ],
+        "id": "duplicate-dual-index-pair-in-pool",
+        "required_prefixes": [],
+        "severity": "high",
+        "summary": "Reused (i5, i7) dual-index pairs across distinct samples corrupt demultiplexing if co-pooled on the same sequencing lane.",
+        "verification": "Audit (pool/lane, i5, i7) uniqueness before demultiplexing and emit duplicate_dual_index_pair in QC_FLAGS.tsv."
+      },
+      {
+        "applies_to_assays": [
+          "sctip",
+          "scrna",
+          "multiome",
+          "bulktip"
+        ],
+        "applies_to_references": [],
+        "category": "sequencing_qc",
+        "enforced_in_repos": [
+          "neurogenomics/carmack",
+          "neurogenomics/jacquard"
+        ],
+        "id": "novaseq-2colour-dark-cycle-polyg-r2",
+        "required_prefixes": [],
+        "severity": "medium",
+        "summary": "NovaSeq 2-colour dark-cycle poly-G R2 reads carry high Phred scores (Q37) and evade Phred-only quality filters.",
+        "verification": "Apply sequence-based poly-G R2 and empty-construct R1 screening independent of Phred scores."
+      }
+    ],
+    "pipeline_boundaries": [
+      {
+        "artifact_pattern": "upstream_qc/{sample}.{tgidx}.molecule_histogram.tsv",
+        "consumer_repo": "neurogenomics/sctip",
+        "id": "tip-molecule-histogram",
+        "invariant": "Preserve target index {tgidx} in filename to prevent multi-target overwrites and prioritize pre-umitools BAM or carmack lineardedup multiplicities.",
+        "mirror_pattern": "lineardedup/{sample}.{tgidx}/{sample}.{tgidx}.molecule_histogram.tsv",
+        "producer_repo": "neurogenomics/jacquard"
+      },
+      {
+        "artifact_pattern": "upstream_qc/{sample}.none.molecule_histogram.tsv",
+        "consumer_repo": "neurogenomics/sctip",
+        "id": "rna-molecule-histogram",
+        "invariant": "Count primary mapped STAR BAM read multiplicities per (CB, feature, UMI) retaining per-barcode rows plus _library pooled rows.",
+        "producer_repo": "neurogenomics/jacquard"
+      },
+      {
+        "artifact_pattern": "upstream_qc/{sample}.rrna_4bucket.tsv",
+        "consumer_repo": "neurogenomics/sctip",
+        "id": "rrna-4bucket-attribution",
+        "invariant": "Report raw, prepared_star_input, and mapped denominators separately with explicit measurement_status; never copy STAR matrix sums into unmeasured denominators.",
+        "producer_repo": "neurogenomics/jacquard"
+      },
+      {
+        "artifact_pattern": "star/{sample}.none/{sample}.none.Solo.out/GeneFull_ExonOverIntron/raw",
+        "consumer_repo": "neurogenomics/sctip",
+        "id": "unassigned-target-index-matrix",
+        "invariant": "Expose unassigned_target_index_matrix_raw alias alongside scrna_matrix_raw until independent exonic RNA identity is verified.",
+        "producer_repo": "neurogenomics/jacquard"
+      },
+      {
+        "artifact_pattern": "candidate_outputs/{candidate}/{case_id}.output.json",
+        "consumer_repo": "neurogenomics/agentic-lab",
+        "contract": "evaluation-receipt@0.1.0",
+        "id": "stage-holdout-evaluation-receipt",
+        "invariant": "Execute candidate code on SHA-256-frozen blinded inputs, verify >=1 negative tamper canary rejects, and set unseen_biological_validation=false on synthetic harnesses.",
+        "producer_repo": "neurogenomics/tipseq-eval"
+      }
+    ],
+    "schema_version": 1
+  },
+  "bundle_version": "0.1.0",
+  "component_sha256s": {
+    "assay_hazards": "sha256:0e83b4af3407e57351148f700e2c0f8e1c2583d7d73518f74f7c4325619330b0",
+    "common": "sha256:eedd0d0bc5fe40e5b54e73f3a7bd5e3e5e1b85b92c03e6c50eece2c52b67de01",
+    "delivery-manifest": "sha256:a02ec3dc6c4a78af90c61ece7a461b5a46f4800625a8c48a2975eb02faea1d7c",
+    "evaluation-receipt": "sha256:678ec1b39f2251d055894d0985f24053e78f5bb4684e5120e6b801109563c09c",
+    "investigation-dossier": "sha256:607724076a65d05254b72496ed9bf946688603f3cf7e4ad50790ff8a67d0f366",
+    "metadata-conflict-record": "sha256:920704afc178b587baddbef40d8bf0af7814e326f36f608f7f9576334157f86c"
+  },
+  "schemas": {
+    "common": {
+      "$defs": {
+        "Actor": {
+          "additionalProperties": false,
+          "properties": {
+            "display_name": {
+              "type": "string"
+            },
+            "id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "person",
+                "agent",
+                "service"
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "id"
+          ],
+          "type": "object"
+        },
+        "ContentHash": {
+          "pattern": "^sha256:[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "Person": {
+          "allOf": [
+            {
+              "$ref": "common.schema.json#/$defs/Actor"
+            },
+            {
+              "properties": {
+                "type": {
+                  "const": "person"
+                }
+              },
+              "required": [
+                "type"
+              ]
+            }
+          ]
+        },
+        "SourceRef": {
+          "additionalProperties": false,
+          "description": "Pointer to one record in its system of record. Identity is namespace + native_id; never a text match.",
+          "properties": {
+            "namespace": {
+              "description": "system:record_type, e.g. labstep:experiment, linear:issue, github:issue.",
+              "pattern": "^[a-z][a-z0-9-]*:[a-z][a-z0-9_-]*$",
+              "type": "string"
+            },
+            "native_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "url": {
+              "format": "uri",
+              "type": "string"
+            },
+            "version": {
+              "description": "Native version/revision if the source has one.",
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "namespace",
+            "native_id"
+          ],
+          "type": "object"
+        },
+        "Timestamp": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "$id": "https://github.com/neurogenomics/agentic-lab/contracts/common.schema.json",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "Shared definitions"
+    },
+    "delivery-manifest": {
+      "$defs": {
+        "ArmGateEntry": {
+          "additionalProperties": false,
+          "properties": {
+            "arm": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "passed": {
+              "type": "boolean"
+            },
+            "reads": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "sample_label": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "target_index": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "threshold": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "sample_label",
+            "arm",
+            "target_index",
+            "reads",
+            "threshold",
+            "passed"
+          ],
+          "type": "object"
+        },
+        "DeliveryLocations": {
+          "additionalProperties": false,
+          "properties": {
+            "external_symlinks": {
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": "array",
+              "uniqueItems": true
+            },
+            "processed_uri": {
+              "anyOf": [
+                {
+                  "pattern": "^(rds|onedrive|s3|https)://.+",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "raw_uri": {
+              "pattern": "^(rds|onedrive|s3|https)://.+",
+              "type": "string"
+            },
+            "split_of_delivery_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "supersedes_delivery_ids": {
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": "array",
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "raw_uri",
+            "processed_uri"
+          ],
+          "type": "object"
+        },
+        "PipelineProvenance": {
+          "additionalProperties": false,
+          "properties": {
+            "commit_sha": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9a-f]{7,40}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "ended_at": {
+              "$ref": "../../common.schema.json#/$defs/Timestamp"
+            },
+            "launched_by": {
+              "$ref": "../../common.schema.json#/$defs/Actor"
+            },
+            "nextflow_session_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "nextflow_version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pinned_revision": {
+              "type": "boolean"
+            },
+            "repo": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "run_status": {
+              "enum": [
+                "succeeded",
+                "partial_failure",
+                "failed",
+                "not_run",
+                "superseded"
+              ]
+            },
+            "star_bam_status": {
+              "enum": [
+                "measured",
+                "not_requested_solo_bam_false",
+                "not_applicable",
+                "missing_unexpected"
+              ]
+            },
+            "started_at": {
+              "$ref": "../../common.schema.json#/$defs/Timestamp"
+            },
+            "truncation_stage": {
+              "enum": [
+                "none",
+                "barcodes",
+                "umis",
+                "targets",
+                "readprep",
+                "gate"
+              ]
+            },
+            "version": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "repo",
+            "version",
+            "commit_sha",
+            "pinned_revision",
+            "truncation_stage",
+            "star_bam_status",
+            "run_status",
+            "launched_by"
+          ],
+          "type": "object"
+        },
+        "PublishedArtifact": {
+          "additionalProperties": false,
+          "properties": {
+            "content_hash": {
+              "$ref": "../../common.schema.json#/$defs/ContentHash"
+            },
+            "relative_path": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "role": {
+              "enum": [
+                "molecule_histogram_tip",
+                "molecule_histogram_rna",
+                "read_fate_ledger",
+                "rrna_4bucket",
+                "star_matrix_raw",
+                "lineardedup_bam",
+                "qc_flags",
+                "arm_gate",
+                "multiqc_report",
+                "execution_receipt",
+                "samplesheet",
+                "other"
+              ]
+            },
+            "sample_label": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "size_bytes": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "target_index": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "role",
+            "sample_label",
+            "relative_path",
+            "content_hash",
+            "size_bytes"
+          ],
+          "type": "object"
+        },
+        "QcFlagEntry": {
+          "additionalProperties": false,
+          "properties": {
+            "code": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "detail": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "metric": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "observed_value": {
+              "type": [
+                "string",
+                "number"
+              ]
+            },
+            "sample_label": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "severity": {
+              "enum": [
+                "high",
+                "medium",
+                "low"
+              ]
+            },
+            "threshold": {
+              "type": [
+                "string",
+                "number"
+              ]
+            }
+          },
+          "required": [
+            "sample_label",
+            "code",
+            "severity",
+            "metric",
+            "observed_value",
+            "threshold",
+            "detail"
+          ],
+          "type": "object"
+        },
+        "ReferenceProvenance": {
+          "additionalProperties": false,
+          "properties": {
+            "build_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "built_by": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "index_digest": {
+              "$ref": "../../common.schema.json#/$defs/ContentHash"
+            },
+            "standin_rrna_prefixes_masked": {
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": "array",
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "build_id"
+          ],
+          "type": "object"
+        },
+        "SamplesheetBinding": {
+          "additionalProperties": false,
+          "properties": {
+            "content_hash": {
+              "$ref": "../../common.schema.json#/$defs/ContentHash"
+            },
+            "hash_status": {
+              "enum": [
+                "computed",
+                "unavailable",
+                "not_attempted"
+              ]
+            },
+            "sample_count": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "hash_status",
+            "sample_count"
+          ],
+          "type": "object"
+        }
+      },
+      "$id": "https://github.com/neurogenomics/agentic-lab/contracts/versions/0.1.0/delivery-manifest.schema.json",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "manifest_source": {
+                "const": "static_inventory_projection"
+              }
+            },
+            "required": [
+              "manifest_source"
+            ]
+          },
+          "then": {
+            "required": [
+              "static_snapshot_as_of"
+            ]
+          }
+        },
+        {
+          "else": {
+            "properties": {
+              "samplesheet": {
+                "not": {
+                  "required": [
+                    "content_hash"
+                  ]
+                }
+              }
+            }
+          },
+          "if": {
+            "properties": {
+              "samplesheet": {
+                "properties": {
+                  "hash_status": {
+                    "const": "computed"
+                  }
+                },
+                "required": [
+                  "hash_status"
+                ]
+              }
+            },
+            "required": [
+              "samplesheet"
+            ]
+          },
+          "then": {
+            "properties": {
+              "samplesheet": {
+                "required": [
+                  "content_hash"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "manifest_source": {
+                "const": "pipeline_emitted"
+              },
+              "pipeline": {
+                "properties": {
+                  "run_status": {
+                    "const": "succeeded"
+                  }
+                },
+                "required": [
+                  "run_status"
+                ]
+              }
+            },
+            "required": [
+              "manifest_source",
+              "pipeline"
+            ]
+          },
+          "then": {
+            "properties": {
+              "artifacts": {
+                "minItems": 1
+              },
+              "pipeline": {
+                "properties": {
+                  "commit_sha": {
+                    "pattern": "^[0-9a-f]{7,40}$",
+                    "type": "string"
+                  }
+                }
+              },
+              "samplesheet": {
+                "properties": {
+                  "hash_status": {
+                    "const": "computed"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "pipeline": {
+                "properties": {
+                  "run_status": {
+                    "const": "succeeded"
+                  },
+                  "truncation_stage": {
+                    "not": {
+                      "const": "none"
+                    }
+                  }
+                },
+                "required": [
+                  "truncation_stage",
+                  "run_status"
+                ]
+              }
+            },
+            "required": [
+              "pipeline"
+            ]
+          },
+          "then": {
+            "properties": {
+              "qc_flags": {
+                "contains": {
+                  "properties": {
+                    "code": {
+                      "const": "truncated_stop_after"
+                    }
+                  },
+                  "required": [
+                    "code"
+                  ],
+                  "type": "object"
+                }
+              }
+            }
+          }
+        }
+      ],
+      "description": "Checksum-pinned sequencing delivery and upstream pipeline manifest (C10). Records raw/processed logical URIs, pipeline revision, truncation stage, STAR BAM measurement status, arm-gate verdicts, QC flags, and SHA-256 artifact digests without fabricating human review approval.",
+      "properties": {
+        "arm_gate": {
+          "items": {
+            "$ref": "#/$defs/ArmGateEntry"
+          },
+          "type": "array"
+        },
+        "artifacts": {
+          "items": {
+            "$ref": "#/$defs/PublishedArtifact"
+          },
+          "type": "array"
+        },
+        "assay": {
+          "enum": [
+            "sctip",
+            "scrna",
+            "multiome",
+            "bulktip",
+            "bulktip_umi",
+            "cutandtag",
+            "cutandrun",
+            "chipseq",
+            "atacseq",
+            "other"
+          ]
+        },
+        "captured_at": {
+          "$ref": "../../common.schema.json#/$defs/Timestamp"
+        },
+        "delivery_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "experiments": {
+          "items": {
+            "pattern": "^(SK[1-9][0-9]{0,3}|E[1-9][0-9]{1,3}|PUBLIC:[A-Za-z0-9._-]+)$",
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "locations": {
+          "$ref": "#/$defs/DeliveryLocations"
+        },
+        "manifest_source": {
+          "enum": [
+            "pipeline_emitted",
+            "rds_filesystem_audit",
+            "static_inventory_projection"
+          ]
+        },
+        "notes": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "novogene_batches": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array",
+          "uniqueItems": true
+        },
+        "pipeline": {
+          "$ref": "#/$defs/PipelineProvenance"
+        },
+        "qc_flags": {
+          "items": {
+            "$ref": "#/$defs/QcFlagEntry"
+          },
+          "type": "array"
+        },
+        "reference": {
+          "$ref": "#/$defs/ReferenceProvenance"
+        },
+        "samplesheet": {
+          "$ref": "#/$defs/SamplesheetBinding"
+        },
+        "schema_version": {
+          "const": "0.1.0"
+        },
+        "static_snapshot_as_of": {
+          "format": "date",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema_version",
+        "delivery_id",
+        "manifest_source",
+        "captured_at",
+        "assay",
+        "pipeline",
+        "reference",
+        "locations",
+        "experiments",
+        "novogene_batches",
+        "samplesheet",
+        "arm_gate",
+        "qc_flags",
+        "artifacts"
+      ],
+      "title": "DeliveryManifest",
+      "type": "object"
+    },
+    "evaluation-receipt": {
+      "$defs": {
+        "BlindedInputBinding": {
+          "additionalProperties": false,
+          "properties": {
+            "case_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "input_hash": {
+              "$ref": "../../common.schema.json#/$defs/ContentHash"
+            }
+          },
+          "required": [
+            "case_id",
+            "input_hash"
+          ],
+          "type": "object"
+        },
+        "CandidateOutputBinding": {
+          "additionalProperties": false,
+          "properties": {
+            "case_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "output_hash": {
+              "$ref": "../../common.schema.json#/$defs/ContentHash"
+            },
+            "primary_score": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "case_id",
+            "output_hash",
+            "primary_score"
+          ],
+          "type": "object"
+        },
+        "NegativeCanaryResult": {
+          "additionalProperties": false,
+          "properties": {
+            "canary_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "expected_rejection": {
+              "const": true
+            },
+            "kind": {
+              "enum": [
+                "missing_artifact",
+                "fabricated_metric",
+                "label_shuffle",
+                "false_multiome_certification",
+                "corrupted_output"
+              ]
+            },
+            "observed_rejection": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "canary_id",
+            "kind",
+            "expected_rejection",
+            "observed_rejection"
+          ],
+          "type": "object"
+        }
+      },
+      "$id": "https://github.com/neurogenomics/agentic-lab/contracts/versions/0.1.0/evaluation-receipt.schema.json",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "evidence_tier": {
+                "enum": [
+                  "archived_count_reconstruction",
+                  "synthetic_regression_harness"
+                ]
+              }
+            },
+            "required": [
+              "evidence_tier"
+            ]
+          },
+          "then": {
+            "properties": {
+              "unseen_biological_validation": {
+                "const": false
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "passed"
+              }
+            },
+            "required": [
+              "status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "negative_canaries": {
+                "items": {
+                  "properties": {
+                    "observed_rejection": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "observed_rejection"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      ],
+      "description": "Anti-tautology receipt for stage-level or end-to-end computational benchmarks (C10). Separates synthetic regression harnesses from archived count reconstructions and unseen biological holdouts, binds blinded input hashes to executed candidate output hashes, and requires at least one executed negative canary.",
+      "properties": {
+        "blinded_inputs": {
+          "items": {
+            "$ref": "#/$defs/BlindedInputBinding"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "candidate_code_version": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "candidate_outputs": {
+          "items": {
+            "$ref": "#/$defs/CandidateOutputBinding"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "evaluated_at": {
+          "$ref": "../../common.schema.json#/$defs/Timestamp"
+        },
+        "evaluation_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "evaluation_mode": {
+          "const": "executed_on_blinded_inputs"
+        },
+        "evaluator": {
+          "$ref": "../../common.schema.json#/$defs/Actor"
+        },
+        "evidence_tier": {
+          "enum": [
+            "real_holdout_data",
+            "archived_count_reconstruction",
+            "synthetic_regression_harness"
+          ]
+        },
+        "negative_canaries": {
+          "items": {
+            "$ref": "#/$defs/NegativeCanaryResult"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "notes": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "oracle_manifest_hash": {
+          "$ref": "../../common.schema.json#/$defs/ContentHash"
+        },
+        "schema_version": {
+          "const": "0.1.0"
+        },
+        "status": {
+          "enum": [
+            "passed",
+            "failed"
+          ]
+        },
+        "suite": {
+          "$ref": "../../common.schema.json#/$defs/SourceRef"
+        },
+        "unseen_biological_validation": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "schema_version",
+        "evaluation_id",
+        "suite",
+        "candidate_code_version",
+        "evaluator",
+        "evaluated_at",
+        "evidence_tier",
+        "unseen_biological_validation",
+        "evaluation_mode",
+        "oracle_manifest_hash",
+        "blinded_inputs",
+        "candidate_outputs",
+        "negative_canaries",
+        "status"
+      ],
+      "title": "EvaluationReceipt",
+      "type": "object"
+    },
+    "investigation-dossier": {
+      "$defs": {
+        "ApplicableHazard": {
+          "additionalProperties": false,
+          "properties": {
+            "category": {
+              "enum": [
+                "reference_annotation",
+                "wetlab_chemistry",
+                "software_boundary",
+                "metadata_ingestion",
+                "sequencing_qc"
+              ]
+            },
+            "enforced_in_repos": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "required_prefixes": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "scope": {
+              "enum": [
+                "assay_specific",
+                "universal"
+              ]
+            },
+            "severity": {
+              "enum": [
+                "high",
+                "medium",
+                "low"
+              ]
+            },
+            "summary": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "verification": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "category",
+            "severity",
+            "scope",
+            "summary",
+            "verification",
+            "enforced_in_repos"
+          ],
+          "type": "object"
+        },
+        "AssayHazardsFreshness": {
+          "additionalProperties": false,
+          "properties": {
+            "bundle_sha256": {
+              "$ref": "../../common.schema.json#/$defs/ContentHash"
+            },
+            "schema_version": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "bundle_sha256",
+            "schema_version"
+          ],
+          "type": "object"
+        },
+        "BrowserExportFreshness": {
+          "additionalProperties": false,
+          "properties": {
+            "built_at": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "code_commit": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "error": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "export_schema_version": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "status": {
+              "enum": [
+                "fresh",
+                "stale",
+                "unavailable"
+              ]
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object"
+        },
+        "DownstreamConfigHit": {
+          "additionalProperties": false,
+          "properties": {
+            "chemistry": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "deliveries_count": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "genome": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "type": [
+                "string",
+                "number",
+                "null"
+              ]
+            },
+            "kind": {
+              "enum": [
+                "experiment_config_yaml",
+                "exploration_table_tsv",
+                "manifest_yaml"
+              ]
+            },
+            "modality": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "path": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "question": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "reference": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "repo": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "samples_count": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "species": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "title": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "repo",
+            "path",
+            "kind"
+          ],
+          "type": "object"
+        },
+        "FreshnessTelemetry": {
+          "additionalProperties": false,
+          "properties": {
+            "assay_hazards": {
+              "$ref": "#/$defs/AssayHazardsFreshness"
+            },
+            "lab_data_browser": {
+              "$ref": "#/$defs/BrowserExportFreshness"
+            },
+            "qmd_index": {
+              "$ref": "#/$defs/QmdIndexFreshness"
+            },
+            "rds_deliveries": {
+              "$ref": "#/$defs/RdsDeliveriesFreshness"
+            },
+            "sample_index": {
+              "$ref": "#/$defs/SampleIndexFreshness"
+            }
+          },
+          "required": [
+            "sample_index",
+            "lab_data_browser",
+            "rds_deliveries",
+            "qmd_index",
+            "assay_hazards"
+          ],
+          "type": "object"
+        },
+        "InferredContext": {
+          "additionalProperties": false,
+          "properties": {
+            "assay_classification_status": {
+              "enum": [
+                "classified",
+                "unclassified_assay",
+                "conflicting_sources"
+              ]
+            },
+            "assays": {
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": "array",
+              "uniqueItems": true
+            },
+            "references": {
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": "array",
+              "uniqueItems": true
+            }
+          },
+          "required": [
+            "assays",
+            "references",
+            "assay_classification_status"
+          ],
+          "type": "object"
+        },
+        "InstrumentJourneySummary": {
+          "additionalProperties": false,
+          "properties": {
+            "matched_experiment_count": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "matched_sample_count": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "measurement_counts_by_technique": {
+              "additionalProperties": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "type": "object"
+            },
+            "missing_steps_count": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "sample_highlights": {
+              "items": {
+                "$ref": "#/$defs/InstrumentSampleHighlight"
+              },
+              "type": "array"
+            },
+            "status": {
+              "enum": [
+                "available",
+                "no_matching_records",
+                "unavailable"
+              ]
+            },
+            "unusual_flags": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "status",
+            "matched_sample_count",
+            "measurement_counts_by_technique",
+            "missing_steps_count"
+          ],
+          "type": "object"
+        },
+        "InstrumentSampleHighlight": {
+          "additionalProperties": false,
+          "properties": {
+            "missing_steps": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "sample_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "techniques": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "unusual_flags": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "sample_id",
+            "techniques"
+          ],
+          "type": "object"
+        },
+        "LabAnswerRecord": {
+          "additionalProperties": false,
+          "properties": {
+            "applies_to": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "cited_source": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "field": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "alias",
+                "fact",
+                "status"
+              ]
+            },
+            "note": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "said_by": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "said_on": {
+              "format": "date",
+              "type": "string"
+            },
+            "source_locator": {
+              "type": "string"
+            },
+            "subject": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "value": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "kind",
+            "subject",
+            "said_by",
+            "said_on",
+            "cited_source",
+            "value"
+          ],
+          "type": "object"
+        },
+        "NextCall": {
+          "additionalProperties": false,
+          "properties": {
+            "component": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "invocation": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "mcp_tool",
+                "cli"
+              ]
+            },
+            "purpose": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "component",
+            "purpose",
+            "kind",
+            "invocation"
+          ],
+          "type": "object"
+        },
+        "ParsedQuery": {
+          "additionalProperties": false,
+          "properties": {
+            "delivery_slugs": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "e_ids": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "novogene_ids": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "raw_query": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "resolved_via": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "sample_ids": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "sk_ids": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "raw_query",
+            "sk_ids",
+            "e_ids",
+            "sample_ids",
+            "novogene_ids",
+            "delivery_slugs",
+            "resolved_via"
+          ],
+          "type": "object"
+        },
+        "QmdDocumentLocator": {
+          "additionalProperties": false,
+          "properties": {
+            "collection": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "locator": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "title": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "locator"
+          ],
+          "type": "object"
+        },
+        "QmdIndexFreshness": {
+          "additionalProperties": false,
+          "properties": {
+            "document_hit_count": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "error": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "status": {
+              "enum": [
+                "ok",
+                "skipped",
+                "unavailable",
+                "timeout_or_error"
+              ]
+            }
+          },
+          "required": [
+            "status",
+            "document_hit_count"
+          ],
+          "type": "object"
+        },
+        "RdsDeliveriesFreshness": {
+          "additionalProperties": false,
+          "properties": {
+            "live_manifests_count": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "query_may_postdate_static_snapshot": {
+              "type": "boolean"
+            },
+            "static_snapshot_as_of": {
+              "format": "date",
+              "type": "string"
+            },
+            "static_snapshot_max_sk": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "live_manifests_count",
+            "static_snapshot_as_of",
+            "static_snapshot_max_sk",
+            "query_may_postdate_static_snapshot"
+          ],
+          "type": "object"
+        },
+        "SampleIndexFreshness": {
+          "additionalProperties": false,
+          "properties": {
+            "age_seconds": {
+              "minimum": 0,
+              "type": "number"
+            },
+            "built_at": {
+              "$ref": "../../common.schema.json#/$defs/Timestamp"
+            },
+            "error": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "is_complete_build": {
+              "type": "boolean"
+            },
+            "max_sk_number": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "omitted_sources": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "source_index_sha256": {
+              "$ref": "../../common.schema.json#/$defs/ContentHash"
+            },
+            "status": {
+              "enum": [
+                "fresh",
+                "stale",
+                "partial_build",
+                "missing_or_unreadable",
+                "hash_mismatch"
+              ]
+            }
+          },
+          "required": [
+            "status",
+            "is_complete_build",
+            "omitted_sources"
+          ],
+          "type": "object"
+        },
+        "StaticRdsRow": {
+          "additionalProperties": false,
+          "properties": {
+            "assay": {
+              "type": "string"
+            },
+            "duplicate_of": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "last_modified": {
+              "type": "string"
+            },
+            "live_verified": {
+              "const": false
+            },
+            "logical_uri": {
+              "pattern": "^rds://.+",
+              "type": "string"
+            },
+            "path": {
+              "type": "string"
+            },
+            "pipeline": {
+              "type": "string"
+            },
+            "pipeline_version": {
+              "type": "string"
+            },
+            "readme": {
+              "type": "string"
+            },
+            "sk_numbers": {
+              "type": "string"
+            },
+            "snapshot_as_of": {
+              "format": "date",
+              "type": "string"
+            },
+            "source": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "superseded_by_delivery_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "symlinks_out": {
+              "type": "string"
+            },
+            "unresolved_question": {
+              "type": "string"
+            },
+            "what_it_is": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "source",
+            "logical_uri",
+            "kind",
+            "assay",
+            "pipeline",
+            "pipeline_version",
+            "sk_numbers",
+            "what_it_is",
+            "snapshot_as_of",
+            "live_verified"
+          ],
+          "type": "object"
+        },
+        "Tier1ExperimentSummary": {
+          "additionalProperties": false,
+          "properties": {
+            "conflict_sample_count": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "experiment_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "experiment_type": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "experiment_type_source": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "has_human_donor_fields": {
+              "type": "boolean"
+            },
+            "has_summary": {
+              "type": "boolean"
+            },
+            "labstep_name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "labstep_updated_at": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "labstep_workflow_id": {
+              "type": [
+                "integer",
+                "string",
+                "null"
+              ]
+            },
+            "metadata_uris": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "sample_count": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "sk_number": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "tissue_input_count": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "unkeyed_row_count": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "experiment_id",
+            "sample_count",
+            "conflict_sample_count",
+            "has_human_donor_fields"
+          ],
+          "type": "object"
+        },
+        "Tier1PrimaryRecords": {
+          "additionalProperties": false,
+          "properties": {
+            "conflicts_truncation": {
+              "$ref": "#/$defs/TruncationMeta"
+            },
+            "experiments": {
+              "items": {
+                "$ref": "#/$defs/Tier1ExperimentSummary"
+              },
+              "type": "array"
+            },
+            "instrument_journey_summary": {
+              "$ref": "#/$defs/InstrumentJourneySummary"
+            },
+            "live_labstep_error": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "live_labstep_status": {
+              "enum": [
+                "not_requested",
+                "ok",
+                "unavailable",
+                "error"
+              ]
+            },
+            "metadata_conflicts": {
+              "items": {
+                "$ref": "metadata-conflict-record.schema.json"
+              },
+              "type": "array"
+            },
+            "provenance_tier": {
+              "const": "tier_1_primary_record"
+            },
+            "samples": {
+              "items": {
+                "$ref": "#/$defs/Tier1SampleSummary"
+              },
+              "type": "array"
+            },
+            "samples_truncation": {
+              "$ref": "#/$defs/TruncationMeta"
+            },
+            "submissions": {
+              "items": {
+                "$ref": "#/$defs/Tier1SubmissionSummary"
+              },
+              "type": "array"
+            },
+            "unresolved_names": {
+              "items": {
+                "$ref": "#/$defs/UnresolvedNameEntry"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "provenance_tier",
+            "experiments",
+            "samples",
+            "submissions",
+            "instrument_journey_summary",
+            "metadata_conflicts",
+            "unresolved_names"
+          ],
+          "type": "object"
+        },
+        "Tier1SampleSummary": {
+          "additionalProperties": false,
+          "properties": {
+            "also_recorded_in_later_experiments": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "conflict_count": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "corroboration_status": {
+              "enum": [
+                "CONFLICT_DETECTED",
+                "INTRA_SOURCE_MULTIPLE_VALUES",
+                "SINGLE_SOURCE_UNCORROBORATED",
+                "UNKEYED_OR_AMBIGUOUS_ALIAS",
+                "MULTI_SOURCE_AGREEMENT"
+              ]
+            },
+            "distinct_source_kind_count": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "experiment_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "has_human_donor_fields": {
+              "type": "boolean"
+            },
+            "link_basis": {
+              "enum": [
+                "name_match_unverified",
+                "lab_answer_override",
+                "human_reviewed"
+              ]
+            },
+            "preferred_fields": {
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number",
+                  "boolean",
+                  "null"
+                ]
+              },
+              "type": "object"
+            },
+            "sample_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "sample_index": {
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "sample_id",
+            "experiment_id",
+            "link_basis",
+            "corroboration_status",
+            "distinct_source_kind_count",
+            "conflict_count",
+            "preferred_fields"
+          ],
+          "type": "object"
+        },
+        "Tier1SubmissionSummary": {
+          "additionalProperties": false,
+          "properties": {
+            "contract_no": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "experiments": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "pool_count": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "pool_ids": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "project_name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "received_date": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sequenced_samples": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "submission_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "tested_date": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "upload_rows": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "submission_id",
+            "experiments",
+            "pool_count"
+          ],
+          "type": "object"
+        },
+        "Tier2AttributedHumanRecords": {
+          "additionalProperties": false,
+          "properties": {
+            "lab_answers": {
+              "items": {
+                "$ref": "#/$defs/LabAnswerRecord"
+              },
+              "type": "array"
+            },
+            "provenance_tier": {
+              "const": "tier_2_attributed_human_answer"
+            },
+            "qmd_locators": {
+              "items": {
+                "$ref": "#/$defs/QmdDocumentLocator"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "provenance_tier",
+            "lab_answers",
+            "qmd_locators"
+          ],
+          "type": "object"
+        },
+        "Tier3DeliveriesAndConfigs": {
+          "additionalProperties": false,
+          "properties": {
+            "delivery_manifests": {
+              "items": {
+                "$ref": "delivery-manifest.schema.json"
+              },
+              "type": "array"
+            },
+            "downstream_configs": {
+              "items": {
+                "$ref": "#/$defs/DownstreamConfigHit"
+              },
+              "type": "array"
+            },
+            "provenance_tier": {
+              "const": "tier_3_pipeline_config_or_inventory"
+            },
+            "static_rds_rows": {
+              "items": {
+                "$ref": "#/$defs/StaticRdsRow"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "provenance_tier",
+            "delivery_manifests",
+            "static_rds_rows",
+            "downstream_configs"
+          ],
+          "type": "object"
+        },
+        "Tier4ProseMention": {
+          "additionalProperties": false,
+          "properties": {
+            "contains_physical_bench_claim": {
+              "type": "boolean"
+            },
+            "corroborated_by_tier_1_or_2": {
+              "type": "boolean"
+            },
+            "locator": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "provenance_tier": {
+              "const": "tier_4_secondary_prose_unverified"
+            },
+            "snippets": {
+              "items": {
+                "$ref": "#/$defs/Tier4Snippet"
+              },
+              "maxItems": 5,
+              "type": "array"
+            },
+            "source_type": {
+              "enum": [
+                "repo_markdown",
+                "labstep_narrative_quote",
+                "summary_docx_quote"
+              ]
+            },
+            "verification_rule": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "provenance_tier",
+            "source_type",
+            "locator",
+            "contains_physical_bench_claim",
+            "corroborated_by_tier_1_or_2",
+            "verification_rule",
+            "snippets"
+          ],
+          "type": "object"
+        },
+        "Tier4Snippet": {
+          "additionalProperties": false,
+          "properties": {
+            "line_or_para": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "mechanism_cues": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "text": {
+              "maxLength": 240,
+              "type": "string"
+            }
+          },
+          "required": [
+            "line_or_para",
+            "text",
+            "mechanism_cues"
+          ],
+          "type": "object"
+        },
+        "TruncationMeta": {
+          "additionalProperties": false,
+          "properties": {
+            "missing_end": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "returned": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "status": {
+              "enum": [
+                "complete",
+                "partial"
+              ]
+            },
+            "total": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "status",
+            "total",
+            "returned",
+            "missing_end"
+          ],
+          "type": "object"
+        },
+        "UnresolvedNameEntry": {
+          "additionalProperties": false,
+          "properties": {
+            "experiment_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "logical_uri": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "source_kind": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "submission_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "written_name": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "written_name",
+            "source_kind",
+            "logical_uri"
+          ],
+          "type": "object"
+        },
+        "WarningEntry": {
+          "additionalProperties": false,
+          "properties": {
+            "code": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "detail": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "severity": {
+              "enum": [
+                "high",
+                "medium",
+                "low",
+                "info"
+              ]
+            }
+          },
+          "required": [
+            "code",
+            "severity",
+            "detail"
+          ],
+          "type": "object"
+        }
+      },
+      "$id": "https://github.com/neurogenomics/agentic-lab/contracts/versions/0.1.0/investigation-dossier.schema.json",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "inferred_context": {
+                "properties": {
+                  "assay_classification_status": {
+                    "const": "unclassified_assay"
+                  }
+                },
+                "required": [
+                  "assay_classification_status"
+                ]
+              }
+            },
+            "required": [
+              "inferred_context"
+            ]
+          },
+          "then": {
+            "properties": {
+              "applicable_assay_hazards": {
+                "items": {
+                  "properties": {
+                    "scope": {
+                      "const": "universal"
+                    }
+                  },
+                  "required": [
+                    "scope"
+                  ]
+                }
+              },
+              "inferred_context": {
+                "properties": {
+                  "assays": {
+                    "maxItems": 0
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "epistemic_status": {
+                "const": "ABSENT_IN_COMPLETE_SOURCES"
+              }
+            },
+            "required": [
+              "epistemic_status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "freshness": {
+                "properties": {
+                  "rds_deliveries": {
+                    "properties": {
+                      "query_may_postdate_static_snapshot": {
+                        "const": false
+                      }
+                    }
+                  },
+                  "sample_index": {
+                    "properties": {
+                      "is_complete_build": {
+                        "const": true
+                      },
+                      "status": {
+                        "const": "fresh"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ],
+      "description": "Tier 1-4 read-only cross-source experiment, sample, submission, and delivery investigation dossier. Separates primary bench/instrument records from attributed human answers, pipeline deliveries/configs, and unverified secondary prose, with 4-state epistemic presence, freshness telemetry, donor-PII redaction scope, and non-wildcard assay hazard matching.",
+      "properties": {
+        "applicable_assay_hazards": {
+          "items": {
+            "$ref": "#/$defs/ApplicableHazard"
+          },
+          "type": "array"
+        },
+        "discovered_sibling_repos": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "dossier_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "epistemic_status": {
+          "enum": [
+            "PRESENT",
+            "ABSENT_IN_COMPLETE_SOURCES",
+            "UNKNOWN_SOURCE_OMITTED_OR_STALE",
+            "UNKNOWN_POST_SNAPSHOT_WINDOW"
+          ]
+        },
+        "freshness": {
+          "$ref": "#/$defs/FreshnessTelemetry"
+        },
+        "generated_at": {
+          "$ref": "../../common.schema.json#/$defs/Timestamp"
+        },
+        "inferred_context": {
+          "$ref": "#/$defs/InferredContext"
+        },
+        "privacy_scope": {
+          "enum": [
+            "lab_safe",
+            "local_owner"
+          ]
+        },
+        "query": {
+          "$ref": "#/$defs/ParsedQuery"
+        },
+        "recommended_next_calls": {
+          "items": {
+            "$ref": "#/$defs/NextCall"
+          },
+          "type": "array"
+        },
+        "schema_version": {
+          "const": "0.1.0"
+        },
+        "tier_1_primary_records": {
+          "$ref": "#/$defs/Tier1PrimaryRecords"
+        },
+        "tier_2_attributed_human_records": {
+          "$ref": "#/$defs/Tier2AttributedHumanRecords"
+        },
+        "tier_3_deliveries_and_configs": {
+          "$ref": "#/$defs/Tier3DeliveriesAndConfigs"
+        },
+        "tier_4_secondary_prose_unverified": {
+          "items": {
+            "$ref": "#/$defs/Tier4ProseMention"
+          },
+          "type": "array"
+        },
+        "warnings": {
+          "items": {
+            "$ref": "#/$defs/WarningEntry"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "schema_version",
+        "dossier_id",
+        "generated_at",
+        "privacy_scope",
+        "query",
+        "epistemic_status",
+        "freshness",
+        "inferred_context",
+        "tier_1_primary_records",
+        "tier_2_attributed_human_records",
+        "tier_3_deliveries_and_configs",
+        "tier_4_secondary_prose_unverified",
+        "applicable_assay_hazards",
+        "warnings",
+        "recommended_next_calls"
+      ],
+      "title": "InvestigationDossier",
+      "type": "object"
+    },
+    "metadata-conflict-record": {
+      "$defs": {
+        "LabAnswerCitation": {
+          "additionalProperties": false,
+          "properties": {
+            "answer_id": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "cited_source": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "kind": {
+              "enum": [
+                "alias",
+                "fact",
+                "status"
+              ]
+            },
+            "note": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "said_by": {
+              "minLength": 1,
+              "type": "string"
+            },
+            "said_on": {
+              "format": "date",
+              "type": "string"
+            },
+            "value": {
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "answer_id",
+            "kind",
+            "said_by",
+            "said_on",
+            "cited_source",
+            "value"
+          ],
+          "type": "object"
+        },
+        "SourceAnchor": {
+          "additionalProperties": false,
+          "properties": {
+            "cell": {
+              "type": "string"
+            },
+            "column": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            },
+            "experiment_run_id": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            },
+            "field_id": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            },
+            "logical_uri": {
+              "pattern": "^(onedrive|rds|labstep|repo|https)://.+",
+              "type": "string"
+            },
+            "row": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "sheet": {
+              "type": "string"
+            },
+            "submission_id": {
+              "type": "string"
+            },
+            "table_index": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "workflow_id": {
+              "type": [
+                "integer",
+                "string"
+              ]
+            }
+          },
+          "required": [
+            "logical_uri"
+          ],
+          "type": "object"
+        },
+        "SourceCandidate": {
+          "additionalProperties": false,
+          "properties": {
+            "anchor": {
+              "$ref": "#/$defs/SourceAnchor"
+            },
+            "measurement": {
+              "type": "boolean"
+            },
+            "other_experiment": {
+              "type": "boolean"
+            },
+            "precedence_rank": {
+              "minimum": 1,
+              "type": "integer"
+            },
+            "raw_column": {
+              "type": "string"
+            },
+            "redacted": {
+              "type": "boolean"
+            },
+            "source_kind": {
+              "enum": [
+                "metadata_sheet",
+                "labstep_body_table",
+                "labstep_spreadsheet_table",
+                "labstep_sample_fields",
+                "labstep_input_item",
+                "summary_docx",
+                "qpcr_sheet",
+                "grouped_qpcr_input",
+                "grouped_qpcr_template",
+                "grouped_qpcr_result",
+                "summary_sheet",
+                "sample_pooling",
+                "novogene_upload",
+                "novogene_qc",
+                "novogene_seq",
+                "optimisation_overview",
+                "lab_answer",
+                "other"
+              ]
+            },
+            "unit": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "value": {
+              "type": [
+                "string",
+                "number",
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "value",
+            "unit",
+            "raw_column",
+            "precedence_rank",
+            "source_kind",
+            "other_experiment",
+            "measurement",
+            "anchor",
+            "redacted"
+          ],
+          "type": "object"
+        }
+      },
+      "$id": "https://github.com/neurogenomics/agentic-lab/contracts/versions/0.1.0/metadata-conflict-record.schema.json",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "else": {
+            "properties": {
+              "sample_id": {
+                "type": "null"
+              }
+            }
+          },
+          "if": {
+            "properties": {
+              "subject_kind": {
+                "const": "sample"
+              }
+            },
+            "required": [
+              "subject_kind"
+            ]
+          },
+          "then": {
+            "properties": {
+              "sample_id": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "corroboration_status": {
+                "const": "CONFLICT_DETECTED"
+              }
+            },
+            "required": [
+              "corroboration_status"
+            ]
+          },
+          "then": {
+            "properties": {
+              "candidates": {
+                "minItems": 2
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "contains_human_donor_pii": {
+                "const": true
+              },
+              "privacy_scope": {
+                "const": "lab_safe"
+              }
+            },
+            "required": [
+              "privacy_scope",
+              "contains_human_donor_pii"
+            ]
+          },
+          "then": {
+            "properties": {
+              "candidates": {
+                "items": {
+                  "properties": {
+                    "redacted": {
+                      "const": true
+                    },
+                    "value": {
+                      "const": "[REDACTED_HUMAN_DONOR_METADATA]"
+                    }
+                  },
+                  "required": [
+                    "redacted",
+                    "value"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "resolution_state": {
+                "enum": [
+                  "overridden_by_lab_answer",
+                  "explained_by_lab_answer"
+                ]
+              }
+            },
+            "required": [
+              "resolution_state"
+            ]
+          },
+          "then": {
+            "properties": {
+              "linked_lab_answers": {
+                "minItems": 1
+              }
+            }
+          }
+        }
+      ],
+      "description": "Cross-source metadata conflict or corroboration record from C3 (sample-catalogue). Preserves every source candidate with precedence rank and logical URI anchors without silent adjudication, enforces 5-state corroboration semantics, and requires redaction of human donor PII under lab_safe scope.",
+      "properties": {
+        "candidates": {
+          "items": {
+            "$ref": "#/$defs/SourceCandidate"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "captured_at": {
+          "$ref": "../../common.schema.json#/$defs/Timestamp"
+        },
+        "conflict_id": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "contains_human_donor_pii": {
+          "type": "boolean"
+        },
+        "corroboration_status": {
+          "enum": [
+            "CONFLICT_DETECTED",
+            "INTRA_SOURCE_MULTIPLE_VALUES",
+            "SINGLE_SOURCE_UNCORROBORATED",
+            "UNKEYED_OR_AMBIGUOUS_ALIAS",
+            "MULTI_SOURCE_AGREEMENT"
+          ]
+        },
+        "experiment_id": {
+          "pattern": "^(SK[1-9][0-9]{0,3}|E[1-9][0-9]{1,3})$",
+          "type": "string"
+        },
+        "field_name": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "index_sha256": {
+          "$ref": "../../common.schema.json#/$defs/ContentHash"
+        },
+        "link_basis": {
+          "enum": [
+            "name_match_unverified",
+            "lab_answer_override",
+            "human_reviewed"
+          ]
+        },
+        "linked_lab_answers": {
+          "items": {
+            "$ref": "#/$defs/LabAnswerCitation"
+          },
+          "type": "array"
+        },
+        "preferred_candidate_index": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "privacy_scope": {
+          "enum": [
+            "lab_safe",
+            "local_owner"
+          ]
+        },
+        "resolution_state": {
+          "enum": [
+            "unresolved",
+            "overridden_by_lab_answer",
+            "explained_by_lab_answer"
+          ]
+        },
+        "sample_id": {
+          "anyOf": [
+            {
+              "pattern": "^(SK[1-9][0-9]{0,3}|E[1-9][0-9]{1,3})-[0-9]{2,3}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "schema_version": {
+          "const": "0.1.0"
+        },
+        "severity": {
+          "enum": [
+            "high",
+            "medium",
+            "info"
+          ]
+        },
+        "subject_kind": {
+          "enum": [
+            "sample",
+            "experiment"
+          ]
+        },
+        "unresolved_name_candidates": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "schema_version",
+        "conflict_id",
+        "index_sha256",
+        "captured_at",
+        "privacy_scope",
+        "subject_kind",
+        "experiment_id",
+        "sample_id",
+        "link_basis",
+        "field_name",
+        "corroboration_status",
+        "severity",
+        "contains_human_donor_pii",
+        "resolution_state",
+        "preferred_candidate_index",
+        "candidates",
+        "linked_lab_answers"
+      ],
+      "title": "MetadataConflictRecord",
+      "type": "object"
+    }
+  },
+  "upstream_repo": "neurogenomics/agentic-lab"
+}

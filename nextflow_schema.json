@@ -55,6 +55,13 @@
                     "description": "Run only as far as this stage, then finish and report.",
                     "help_text": "The stages are the pipeline's own boundaries, not carmack's command names: `barcodes`, `umis` and `targets` each stop after the matching step of the read-preparation chain, `readprep` stops after `prepare-reads`, and `gate` stops after the arm fan-out and its gate report, so no aligner runs and no reference is needed. Unset, the whole pipeline runs. MultiQC still assembles from the stages that ran, so every stop point leaves a usable report behind.",
                     "fa_icon": "fas fa-flag-checkered"
+                },
+                "run_upstream_qc": {
+                    "type": "boolean",
+                    "default": true,
+                    "description": "Emit upstream read-fate ledgers, pre-UMI molecule histograms, 4-bucket rRNA tables, QC flags, and a schema-validated DeliveryManifest JSON under upstream_qc/.",
+                    "help_text": "Runs `tipseq_upstream_qc.py` once the arms finish, reading the pre-`umitools` tagged BAMs, alignment and deduplication logs, STARsolo matrices, `arm_gate.tsv`, and input samplesheet to write `upstream_qc/delivery_manifest.json` (`DeliveryManifest@0.1.0`), `QC_FLAGS.tsv`, `<sample>.<tgidx>.molecule_histogram.tsv`, `<sample>.<tgidx>.read_fate_ledger.tsv`, and `<sample>.rrna_4bucket.tsv`.",
+                    "fa_icon": "fas fa-clipboard-check"
                 }
             }
         },

@@ -9,6 +9,7 @@ include { CHEMISTRYADAPTERS      } from '../modules/local/chemistryadapters/main
 include { ARM_FANOUT             } from '../subworkflows/local/arm_fanout/main'
 include { SCRNA_ARM              } from '../subworkflows/local/scrna_arm/main'
 include { SCTIP_ARM              } from '../subworkflows/local/sctip_arm/main'
+include { TIPSEQ_UPSTREAM_QC     } from '../modules/local/tipseq_upstream_qc/main'
 include { MULTIQC                } from '../modules/nf-core/multiqc/main'
 include { paramsSummaryMap       } from 'plugin/nf-schema'
 include { paramsSummaryMultiqc   } from '../subworkflows/nf-core/utils_nfcore_pipeline'
@@ -55,6 +56,33 @@ def armGateMqcHeader() {
         "#     namespace: 'Arm gate'",
         [ 'Sample', 'Arm', 'Target index', 'Reads', 'Threshold', 'Status' ].join('\t'),
     ]
+}
+
+//
+// Resolve the running pipeline commit SHA on the Nextflow driver before task submission so
+// containerised tasks receive a concrete hex revision even when `.git` is not mounted inside the container.
+//
+def resolveGitCommitSha(Path project_dir, String commit_id) {
+    if (commit_id && commit_id ==~ /[0-9a-fA-F]{7,40}/) {
+        return commit_id.toLowerCase()
+    }
+    def head_file = project_dir.resolve('.git/HEAD').toFile()
+    if (head_file.isFile()) {
+        def head_txt = head_file.text.trim()
+        if (head_txt ==~ /[0-9a-fA-F]{7,40}/) {
+            return head_txt.toLowerCase()
+        }
+        if (head_txt.startsWith('ref: ')) {
+            def ref_file = project_dir.resolve(".git/${head_txt.substring(5).trim()}").toFile()
+            if (ref_file.isFile()) {
+                def ref_sha = ref_file.text.trim()
+                if (ref_sha ==~ /[0-9a-fA-F]{7,40}/) {
+                    return ref_sha.toLowerCase()
+                }
+            }
+        }
+    }
+    return ''
 }
 
 /*
@@ -200,7 +228,7 @@ workflow JACQUARD {
         // only known once its prepare-reads has run — so it holds every sample until the last one is
         // ready: --fail_on_no_arms aborts a run whose other samples' arms are already aligning,
         // rather than failing fast.
-        ch_verdicts
+        def ch_arm_gate_file = ch_verdicts
             .map { meta, reads, status -> [ meta.sample, [ arm: meta.arm, tgidx: meta.tgidx, reads: reads, status: status ] ] }
             .groupTuple()
             .map { sample, arms ->
@@ -218,6 +246,49 @@ workflow JACQUARD {
             .toList()
             .map { rows -> ([ [ 'sample', 'arm', 'tgidx', 'reads', 'threshold', 'status' ].join('\t') ] + rows.flatten().sort()).join('\n') + '\n' }
             .collectFile(name: 'arm_gate.tsv', storeDir: "${outdir}/pipeline_info")
+
+        if ('arms' in stages && params.run_upstream_qc) {
+            // Collect completed stage outputs through explicit channels rather than reading `outdir`,
+            // so pre-`umitools` tagged BAMs (`TAGQNAME.out.bam`) reach molecule multiplicity counting
+            // without waiting on asynchronous `publishDir` copies.
+            def ch_stage_files = channel.empty()
+                .mix(ch_samplesheet.map { _meta, fastqs -> fastqs })
+                .mix(CARMACK_READPREP.out.scrna.map { _meta, r1, r2, _barcodes -> [ r1, r2 ] })
+                .mix(SCTIP_ARM.out.log_align.map { _meta, log_file -> log_file })
+                .mix(SCTIP_ARM.out.bam_tagged.map { _meta, bam -> bam })
+                .mix(SCTIP_ARM.out.log_dedup.map { _meta, log_file -> log_file })
+                .mix(SCTIP_ARM.out.bam.map { _meta, bam, _bai -> bam })
+                .mix(SCTIP_ARM.out.stats_lineardedup.map { _meta, stats -> stats })
+                .mix(SCRNA_ARM.out.counts.map { _meta, solo_out -> solo_out })
+                .mix(SCRNA_ARM.out.bam.map { _meta, bam, _bai -> bam })
+                .flatten()
+                .toList()
+                .map { files -> files ?: [ file("${projectDir}/assets/NO_FILE") ] }
+
+            def run_label = outdir ? file(outdir.toString()).name : (workflow.runName ?: 'jacquard_run')
+            def ss_file = params.input ? file(params.input, checkIfExists: true) : file("${projectDir}/assets/NO_FILE")
+            def ref_label = params.genome ?: (
+                star_index
+                    ? file(star_index.toString()).name
+                    : (fasta ? file(fasta.toString()).name : 'unspecified_reference')
+            )
+
+            TIPSEQ_UPSTREAM_QC(
+                run_label,
+                ss_file,
+                ch_arm_gate_file,
+                ch_stage_files,
+                file("${projectDir}/contracts", checkIfExists: true),
+                "jacquard_v${workflow.manifest.version}",
+                resolveGitCommitSha(projectDir, workflow.commitId),
+                Boolean.valueOf(workflow.revision != null),
+                workflow.sessionId ? workflow.sessionId.toString() : '',
+                nextflow.version ? nextflow.version.toString() : '',
+                Boolean.valueOf(params.solo_bam as boolean),
+                params.min_mapq,
+                ref_label,
+            )
+        }
 
         ch_multiqc_files = ch_multiqc_files.mix(
             ch_verdicts

@@ -9,6 +9,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -501,11 +502,32 @@ class TestExecutionReceiptAndCli:
 
         receipt_path = out_dir / "sctip-30112026-TEST.execution_receipt.json"
         assert receipt_path.is_file()
-        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        receipt_text = receipt_path.read_text(encoding="utf-8")
+        assert "nathan-skene" not in receipt_text.lower()
+        receipt = json.loads(receipt_text)
         uqc.validate_execution_receipt(receipt, contracts_dir=contracts_dir)
-        assert receipt["status"] == "succeeded"
+        assert receipt["status"] == "proposed"
+        assert "approval" not in receipt
         assert receipt["capability"] == "jacquard.pipeline.run"
         assert receipt["inputs"][0]["content_hash"].startswith("sha256:")
+
+        # Automated runs emit a schema-valid DeliveryManifest@0.1.0 recording succeeded run_status without fake C9 approval
+        dm_path = out_dir / "delivery_manifest.json"
+        assert dm_path.is_file()
+        dm_text = dm_path.read_text(encoding="utf-8")
+        assert "nathan-skene" not in dm_text.lower()
+        dm = json.loads(dm_text)
+        uqc.validate_delivery_manifest(dm)
+        assert dm["schema_version"] == "0.1.0"
+        assert dm["manifest_source"] == "pipeline_emitted"
+        assert dm["pipeline"]["run_status"] == "succeeded"
+        assert dm["pipeline"]["truncation_stage"] == "none"
+        assert dm["pipeline"]["star_bam_status"] == "not_requested_solo_bam_false"
+        assert dm["pipeline"]["launched_by"]["type"] == "service"
+        assert dm["samplesheet"]["hash_status"] == "computed"
+        assert dm["samplesheet"]["content_hash"] == uqc.sha256_prefixed(samplesheet)
+        assert len(dm["arm_gate"]) == 2
+        assert any(a["role"] == "molecule_histogram_tip" and a["size_bytes"] > 0 for a in dm["artifacts"])
 
         assert (out_dir / "LIB1.TATAGCCT.read_fate_ledger.tsv").is_file()
         assert (out_dir / "LIB1.TATAGCCT.molecule_histogram.tsv").is_file()
@@ -526,8 +548,18 @@ class TestExecutionReceiptAndCli:
             qc_flags = list(csv.DictReader(fh, delimiter="\t"))
         assert any(f["sample"] == "LIB1" and f["metric"] == "post_umitools_histogram_fallback" for f in qc_flags)
 
-        # Corrupting a succeeded receipt by removing approval must fail schema validation
-        broken = dict(receipt)
+        # Requesting status='succeeded' on ExecutionReceipt without explicit human approved_by_id MUST fail closed
+        with pytest.raises(ValueError, match="approved_by_id"):
+            uqc.build_execution_receipt(run_id="sctip-30112026-TEST", code_version="jacquard_v0.2.0", status="succeeded")
+
+        approved_receipt = uqc.build_execution_receipt(
+            run_id="sctip-30112026-TEST",
+            code_version="jacquard_v0.2.0",
+            status="succeeded",
+            approved_by_id="human-reviewer-1",
+            contracts_dir=contracts_dir,
+        )
+        broken = dict(approved_receipt)
         broken.pop("approval")
         with pytest.raises(jsonschema.ValidationError):
             uqc.validate_execution_receipt(broken, contracts_dir=contracts_dir)
@@ -564,10 +596,7 @@ class TestExecutionReceiptAndCli:
         hs_28s_frag = panel_by_id["hs_28S"][3100:3190]
         coding_frag = "CTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGA"
         prep_dir = run_dir / "carmack" / "preparereads" / "LIBM" / "scrna"
-        prep_recs = [
-            (f"p{i}", hs_28s_frag if i < 30 else coding_frag, "F" * (len(hs_28s_frag) if i < 30 else len(coding_frag)))
-            for i in range(40)
-        ]
+        prep_recs = [(f"p{i}", hs_28s_frag if i < 30 else coding_frag, "F" * (len(hs_28s_frag) if i < 30 else len(coding_frag))) for i in range(40)]
         _write_fastq_gz(prep_dir / "LIBM.none.r1.fastq.gz", prep_recs)
 
         solo_dir = run_dir / "star" / "LIBM.none" / "LIBM.none.Solo.out"
@@ -690,7 +719,8 @@ class TestSchemaImperialHpcAndHygiene:
             if (
                 path.resolve() == this_file
                 or path.name == "ro-crate-metadata.json"
-                or path.relative_to(REPO_ROOT).as_posix() in {
+                or path.relative_to(REPO_ROOT).as_posix()
+                in {
                     "tests/nextflow.config",
                     ".github/workflows/upstream-qc-and-hygiene.yml",
                 }
@@ -788,3 +818,146 @@ class TestSchemaImperialHpcAndHygiene:
         )
         assert bad_res.returncode != 0
         assert "Invalid calendar date" in bad_res.stderr
+
+    def test_vendored_contract_bundle_pin_and_standin_prefix_conformance(self, tmp_path: Path):
+        bundle, pin = uqc.load_pinned_contracts_bundle()
+        assert pin["upstream_repo"] == "neurogenomics/agentic-lab"
+        assert pin["bundle_version"] == "0.1.0"
+        assert pin["bundle_sha256"].startswith("sha256:")
+
+        expected_standins = tuple(bundle["assay_hazards"]["canonical_standin_rrna_prefixes"])
+        expected_genomes = tuple(bundle["assay_hazards"]["combined_reference_prefixes"])
+        assert uqc.DEFAULT_STANDIN_PREFIXES == expected_standins
+        assert uqc.DEFAULT_RRNA_STANDIN_PREFIXES == expected_standins
+        assert uqc.COMBINED_REFERENCE_PREFIXES == expected_genomes
+
+        loaded_common = uqc.load_execution_receipt_schemas()["common.schema.json"]
+        assert loaded_common["$id"] == bundle["schemas"]["common"]["$id"]
+        assert set(loaded_common["$defs"]) == set(bundle["schemas"]["common"]["$defs"])
+
+        # Drifted bundle bytes MUST raise ContractPinError
+        tampered_dir = tmp_path / "drifted_contracts"
+        shutil.copytree(REPO_ROOT / "contracts", tampered_dir)
+        bpath = tampered_dir / "contracts-and-hazards-v0.1.0.json"
+        bpath.write_text(bpath.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+        with pytest.raises(uqc.ContractPinError, match="SHA-256 mismatch"):
+            uqc.load_pinned_contracts_bundle(contracts_dir=tampered_dir)
+
+    def test_delivery_manifest_nextflow_flat_staging_truncation_and_wiring(self, tmp_path: Path):
+        flat_dir = tmp_path / "staged_files"
+        flat_dir.mkdir(parents=True)
+        header = {"HD": {"VN": "1.6", "SO": "coordinate"}, "SQ": [{"SN": "chr1", "LN": 50_000}]}
+
+        # Stage pre-umitools `.tagged.bam` with 3 PCR duplicate reads + STAR BAM + logs + samplesheet
+        valid_r1 = _make_1_0_r1("ACGTACGTACGTACGTACGTACGTACGTACGTACGT")
+        normal_r2 = "ACGT" * 37 + "AC"
+        fq1 = _write_fastq_gz(flat_dir / "SK609_R1.fastq.gz", [("r1/1", valid_r1, "F" * len(valid_r1)) for _ in range(12)])
+        fq2 = _write_fastq_gz(flat_dir / "SK609_R2.fastq.gz", [("r1/2", normal_r2, "F" * len(normal_r2)) for _ in range(12)])
+        ss = tmp_path / "samplesheet.csv"
+        ss.write_text(f"sample,fastq_1,fastq_2\nSK609,s3://mock-bucket/{fq1.name},s3://mock-bucket/{fq2.name}\n", encoding="utf-8")
+
+        arm_gate = tmp_path / "arm_gate.tsv"
+        arm_gate.write_text(
+            "sample\tarm\ttgidx\treads\tthreshold\tstatus\nSK609\tsctip\tTATAGCCT\t5000\t1000\tPASS\nSK609\tscrna\tNONE\t3000\t1000\tPASS\n",
+            encoding="utf-8",
+        )
+
+        (flat_dir / "SK609.TATAGCCT.bowtie2.log").write_text(
+            "5000 reads; of these:\n"
+            "  5000 (100.00%) were paired; of these:\n"
+            "    500 (10.00%) aligned concordantly 0 times\n"
+            "    4100 (82.00%) aligned concordantly exactly 1 time\n"
+            "    400 (8.00%) aligned concordantly >1 times\n",
+            encoding="utf-8",
+        )
+        (flat_dir / "SK609.TATAGCCT.log").write_text(
+            "INFO Reads: Input Reads: 4000\nINFO Number of reads out: 3200\n",
+            encoding="utf-8",
+        )
+        with pysam.AlignmentFile(str(flat_dir / "SK609.TATAGCCT.tagged.bam"), "wb", header=header) as bw:
+            for rep in range(3):
+                seg = pysam.AlignedSegment()
+                seg.query_name = f"tag_{rep}"
+                seg.flag = 0x1 | 0x2 | 0x40 | 0x20
+                seg.reference_id = 0
+                seg.reference_start = 1800
+                seg.mapping_quality = 60
+                seg.cigarstring = "40M"
+                seg.next_reference_id = 0
+                seg.next_reference_start = 1950
+                seg.template_length = 190
+                seg.query_sequence = "A" * 40
+                seg.query_qualities = pysam.qualitystring_to_array("I" * 40)
+                seg.set_tag("CB", "CELL_NF_1", value_type="Z")
+                bw.write(seg)
+
+        solo_dir = flat_dir / "SK609.none.Solo.out"
+        (solo_dir / "GeneFull_ExonOverIntron" / "raw").mkdir(parents=True)
+        with pysam.AlignmentFile(str(flat_dir / "SK609.none.Aligned.sortedByCoord.out.bam"), "wb", header=header) as sbw:
+            seg = pysam.AlignedSegment()
+            seg.query_name = "star_1"
+            seg.flag = 0x0
+            seg.reference_id = 0
+            seg.reference_start = 2200
+            seg.mapping_quality = 255
+            seg.cigarstring = "40M"
+            seg.query_sequence = "C" * 40
+            seg.query_qualities = pysam.qualitystring_to_array("I" * 40)
+            seg.set_tag("CB", "CELL_NF_1", value_type="Z")
+            seg.set_tag("GX", "ENSG00000111640", value_type="Z")
+            seg.set_tag("UB", "ACGTACGT", value_type="Z")
+            sbw.write(seg)
+
+        out_nf = tmp_path / "out_nf"
+        res_nf = uqc.run_upstream_qc(
+            run_dir=tmp_path / "staged_run",
+            out_dir=out_nf,
+            run_id="sctip-30112026-SK609",
+            samplesheet=ss,
+            flat_inputs_dir=flat_dir,
+            arm_gate_file=arm_gate,
+            solo_bam_requested=True,
+            commit_sha="b7e6b28",
+            reference_build_id="GRCh38-2020-A",
+        )
+        dm_nf = json.loads(Path(res_nf["delivery_manifest_path"]).read_text(encoding="utf-8"))
+        uqc.validate_delivery_manifest(dm_nf)
+        assert dm_nf["experiments"] == ["SK609"]
+        assert dm_nf["assay"] == "multiome"
+        assert dm_nf["pipeline"]["star_bam_status"] == "measured"
+        assert dm_nf["pipeline"]["commit_sha"] == "b7e6b28"
+        assert uqc.load_library_histogram_tsv(out_nf / "SK609.TATAGCCT.molecule_histogram.tsv") == {3: 1}
+        assert not any(f["code"] == "post_umitools_histogram_fallback" for f in dm_nf["qc_flags"])
+
+        # Truncated --stop-after run records truncation_stage and mandatory truncated_stop_after qc_flag
+        out_trunc = tmp_path / "out_trunc"
+        res_trunc = uqc.run_upstream_qc(
+            run_dir=tmp_path / "empty_trunc_run",
+            out_dir=out_trunc,
+            run_id="sctip-30112026-SK728",
+            samplesheet=ss,
+            stop_after="readprep",
+            commit_sha="b7e6b28",
+        )
+        dm_trunc = json.loads(Path(res_trunc["delivery_manifest_path"]).read_text(encoding="utf-8"))
+        uqc.validate_delivery_manifest(dm_trunc)
+        assert dm_trunc["pipeline"]["truncation_stage"] == "readprep"
+        assert dm_trunc["pipeline"]["star_bam_status"] == "not_applicable"
+        assert any(f["code"] == "truncated_stop_after" for f in dm_trunc["qc_flags"])
+
+        # Removing truncated_stop_after from a succeeded truncated DeliveryManifest MUST fail schema allOf
+        bad_trunc = dict(dm_trunc, qc_flags=[f for f in dm_trunc["qc_flags"] if f["code"] != "truncated_stop_after"])
+        with pytest.raises((jsonschema.ValidationError, ValueError)):
+            uqc.validate_delivery_manifest(bad_trunc)
+
+        # Verify Nextflow module, workflow wiring, and schema defaults
+        wf_text = (REPO_ROOT / "workflows" / "jacquard.nf").read_text(encoding="utf-8")
+        assert "include { TIPSEQ_UPSTREAM_QC" in wf_text
+        assert "TIPSEQ_UPSTREAM_QC(" in wf_text
+        assert "params.run_upstream_qc" in wf_text
+
+        nf_cfg = (REPO_ROOT / "nextflow.config").read_text(encoding="utf-8")
+        assert "run_upstream_qc            = true" in nf_cfg
+
+        nf_schema = json.loads((REPO_ROOT / "nextflow_schema.json").read_text(encoding="utf-8"))
+        assert nf_schema["$defs"]["stage_control_options"]["properties"]["run_upstream_qc"]["default"] is True

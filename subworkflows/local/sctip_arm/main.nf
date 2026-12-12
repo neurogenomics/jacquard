@@ -158,10 +158,12 @@ workflow SCTIP_ARM {
     //
     def ch_dedup = ch_umi_dedup
     def ch_linear_dedup_mqc = channel.empty()
+    def ch_linear_dedup_stats = channel.empty()
     if (!skip_linear_dedup) {
         CARMACK_LINEARDEDUP(ch_umi_dedup)
         ch_dedup = CARMACK_LINEARDEDUP.out.bam.join(CARMACK_LINEARDEDUP.out.bai, failOnDuplicate: true, failOnMismatch: true)
         ch_linear_dedup_mqc = CARMACK_LINEARDEDUP.out.multiqc
+        ch_linear_dedup_stats = CARMACK_LINEARDEDUP.out.stats
     }
 
     SAMTOOLS_STATS(ch_dedup, [ [:], [], [] ])
@@ -179,15 +181,17 @@ workflow SCTIP_ARM {
         .flatten()
 
     emit:
-    bam           = ch_dedup                 // channel: [ val(meta), path(bam), path(bai) ]
-    bam_aligned   = BOWTIE2_ALIGN.out.bam    // channel: [ val(meta), path(bam) ]
-    reads         = ch_reads                 // channel: [ val(meta), [ path(r1), path(r2) ] ]
-    log_dedup     = UMITOOLS_DEDUP.out.log   // channel: [ val(meta), path(*.log) ]
-    log_align     = BOWTIE2_ALIGN.out.log    // channel: [ val(meta), path(*.bowtie2.log) ]
-    stats         = SAMTOOLS_STATS.out.stats // channel: [ val(meta), path(*.stats) ]
-    index         = ch_index                 // channel: [ val(meta), path(bowtie2) ]
-    trim_json     = ch_trim_json             // channel: [ val(meta), path(*.fastp.json) ]
-    gate          = ch_gate                  // channel: [ val(meta), val(reads), val(status) ]
-    multiqc_files = ch_multiqc_files         // channel: path(mqc_file)
-    versions      = ch_versions              // channel: [ path(versions.yml) ]
+    bam               = ch_dedup                 // channel: [ val(meta), path(bam), path(bai) ]
+    bam_aligned       = BOWTIE2_ALIGN.out.bam    // channel: [ val(meta), path(bam) ]
+    bam_tagged        = TAGQNAME.out.bam         // channel: [ val(meta), path(*.tagged.bam) ]
+    stats_lineardedup = ch_linear_dedup_stats    // channel: [ val(meta), path(*.linear_dedup_stats.txt) ]
+    reads             = ch_reads                 // channel: [ val(meta), [ path(r1), path(r2) ] ]
+    log_dedup         = UMITOOLS_DEDUP.out.log   // channel: [ val(meta), path(*.log) ]
+    log_align         = BOWTIE2_ALIGN.out.log    // channel: [ val(meta), path(*.bowtie2.log) ]
+    stats             = SAMTOOLS_STATS.out.stats // channel: [ val(meta), path(*.stats) ]
+    index             = ch_index                 // channel: [ val(meta), path(bowtie2) ]
+    trim_json         = ch_trim_json             // channel: [ val(meta), path(*.fastp.json) ]
+    gate              = ch_gate                  // channel: [ val(meta), val(reads), val(status) ]
+    multiqc_files     = ch_multiqc_files         // channel: path(mqc_file)
+    versions          = ch_versions              // channel: [ path(versions.yml) ]
 }

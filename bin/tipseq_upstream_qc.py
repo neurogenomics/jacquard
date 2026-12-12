@@ -32,6 +32,7 @@ import os
 import random
 import re
 import shutil
+import subprocess
 import sys
 import zlib
 from collections import Counter, defaultdict
@@ -69,6 +70,16 @@ DEFAULT_STANDIN_PREFIXES: tuple[str, ...] = (
     "AC105402.3",
     "Gm42418",
     "AY036118",
+)
+DEFAULT_RRNA_STANDIN_PREFIXES: tuple[str, ...] = DEFAULT_STANDIN_PREFIXES
+
+COMBINED_REFERENCE_PREFIXES: tuple[str, ...] = (
+    "GRCh38_",
+    "hg38_",
+    "mm10___",
+    "mm10_",
+    "GRCm38_",
+    "GRCm39_",
 )
 
 _GENOME_PREFIX_RE = re.compile(r"^(?:GRCh38_|hg38_|mm10___|mm10_|GRCm38_|GRCm39_)", re.IGNORECASE)
@@ -1265,7 +1276,9 @@ def _sample_paired_or_single_fastq_sequences(
 ) -> list[tuple[str, str | None]]:
     """Deterministically reservoir-sample `(r1_seq, r2_seq)` pairs across up to `max_scan_reads` records."""
     if fastq_2 is None or not fastq_2.is_file():
-        return [(seq, None) for _h, seq, _q in _iter_fastq(fastq_1, max_reads=max_reads, reservoir_sample=True, seed=seed, max_scan_reads=max_scan_reads)]
+        return [
+            (seq, None) for _h, seq, _q in _iter_fastq(fastq_1, max_reads=max_reads, reservoir_sample=True, seed=seed, max_scan_reads=max_scan_reads)
+        ]
 
     opener1 = gzip.open if str(fastq_1).endswith(".gz") else open
     opener2 = gzip.open if str(fastq_2).endswith(".gz") else open
@@ -1561,8 +1574,21 @@ def write_qc_flags_tsv(flags: Sequence[Mapping[str, str]], out_path: Path) -> Pa
 
 
 # ---------------------------------------------------------------------------
-# 5. Schema-Valid agentic-lab ExecutionReceipt JSON Emitter
+# 5. Pinned agentic-lab Contract Bundle Loader, DeliveryManifest@0.1.0 & ExecutionReceipt
 # ---------------------------------------------------------------------------
+
+DEFAULT_PINNED_CONTRACTS_DIR = Path(__file__).resolve().parents[1] / "contracts"
+PIN_FILENAME = "UPSTREAM_PIN.json"
+DEFAULT_BUNDLE_FILENAME = "contracts-and-hazards-v0.1.0.json"
+_CONTENT_HASH_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+_COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{7,40}$")
+_LOGICAL_URI_RE = re.compile(r"^(rds|onedrive|s3|https)://.+")
+_EXPERIMENT_TOKEN_RE = re.compile(r"(?:^|[^A-Za-z0-9])(SK[1-9][0-9]{0,3}|E[1-9][0-9]{1,3})(?:[^0-9]|$)")
+_NOVOGENE_BATCH_RE = re.compile(r"\b(X204SC[0-9A-Za-z_-]+)\b")
+
+
+class ContractPinError(RuntimeError):
+    """Raised when the vendored contracts-and-hazards bundle is missing or fails SHA-256 verification."""
 
 
 def sha256_prefixed(path: Path) -> str:
@@ -1571,8 +1597,47 @@ def sha256_prefixed(path: Path) -> str:
     return f"sha256:{digest}"
 
 
+def load_pinned_contracts_bundle(contracts_dir: Path | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Load and SHA-256-verify `(bundle_doc, pin_doc)` from `contracts/UPSTREAM_PIN.json`."""
+    candidates: list[Path] = []
+    if contracts_dir is not None:
+        candidates.append(Path(contracts_dir))
+    env_dir = os.environ.get("AGENTIC_LAB_CONTRACTS_DIR")
+    if env_dir:
+        candidates.append(Path(env_dir))
+    candidates.append(DEFAULT_PINNED_CONTRACTS_DIR)
+
+    chosen_dir = next((c for c in candidates if (c / PIN_FILENAME).is_file()), None)
+    if chosen_dir is None:
+        raise ContractPinError(f"Could not locate {PIN_FILENAME} in {[str(c) for c in candidates]}")
+
+    pin_path = chosen_dir / PIN_FILENAME
+    pin_doc = json.loads(pin_path.read_text(encoding="utf-8"))
+    if pin_doc.get("upstream_repo") != "neurogenomics/agentic-lab":
+        raise ContractPinError(f"Unexpected upstream_repo in {pin_path}: {pin_doc.get('upstream_repo')!r}")
+    if pin_doc.get("bundle_version") != "0.1.0":
+        raise ContractPinError(f"Unexpected bundle_version in {pin_path}: {pin_doc.get('bundle_version')!r}")
+
+    expected_sha = pin_doc.get("bundle_sha256")
+    if not isinstance(expected_sha, str) or not _CONTENT_HASH_RE.match(expected_sha):
+        raise ContractPinError(f"Invalid bundle_sha256 in {pin_path}: {expected_sha!r}")
+
+    bundle_name = str(pin_doc.get("bundle_file") or DEFAULT_BUNDLE_FILENAME)
+    bundle_path = chosen_dir / bundle_name
+    if not bundle_path.is_file():
+        raise ContractPinError(f"Missing vendored bundle file: {bundle_path}")
+
+    raw_bytes = bundle_path.read_bytes()
+    actual_sha = f"sha256:{hashlib.sha256(raw_bytes).hexdigest()}"
+    if actual_sha != expected_sha:
+        raise ContractPinError(f"Bundle SHA-256 mismatch for {bundle_path}: expected {expected_sha}, got {actual_sha}")
+
+    bundle_doc = json.loads(raw_bytes.decode("utf-8"))
+    return bundle_doc, pin_doc
+
+
 def load_execution_receipt_schemas(contracts_dir: Path | None = None) -> dict[str, dict[str, Any]]:
-    """Load `common.schema.json` and `execution-receipt.schema.json` from disk or embedded fallback."""
+    """Load `common.schema.json` (from pinned bundle when available) and `execution-receipt.schema.json`."""
     resolved = contracts_dir
     if resolved is None:
         env_dir = os.environ.get("AGENTIC_LAB_CONTRACTS_DIR")
@@ -1583,7 +1648,15 @@ def load_execution_receipt_schemas(contracts_dir: Path | None = None) -> dict[st
             "common.schema.json": json.loads((resolved / "common.schema.json").read_text(encoding="utf-8")),
             "execution-receipt.schema.json": json.loads((resolved / "execution-receipt.schema.json").read_text(encoding="utf-8")),
         }
-    return {k: dict(v) for k, v in EMBEDDED_AGENTIC_LAB_SCHEMAS.items()}
+    out = {k: dict(v) for k, v in EMBEDDED_AGENTIC_LAB_SCHEMAS.items()}
+    try:
+        bundle_doc, _ = load_pinned_contracts_bundle(contracts_dir=contracts_dir)
+        common_pinned = (bundle_doc.get("schemas") or {}).get("common")
+        if isinstance(common_pinned, dict):
+            out["common.schema.json"] = common_pinned
+    except ContractPinError:
+        pass
+    return out
 
 
 def validate_execution_receipt(
@@ -1616,6 +1689,8 @@ def validate_execution_receipt(
             raise ValueError(f"ExecutionReceipt missing required field {key!r}")
     if receipt["schema_version"] != "0.1.0" or len(str(receipt["idempotency_key"])) < 8:
         raise ValueError("Invalid ExecutionReceipt schema_version or idempotency_key")
+    if receipt["status"] in ("authorized", "running", "succeeded", "failed", "unknown") and "approval" not in receipt:
+        raise ValueError(f"ExecutionReceipt with status={receipt['status']!r} requires explicit human approval")
     if receipt["status"] == "succeeded":
         for key in ("approval", "code_version", "ended_at"):
             if key not in receipt:
@@ -1626,11 +1701,12 @@ def build_execution_receipt(
     *,
     run_id: str,
     code_version: str,
-    status: str = "succeeded",
+    status: str = "proposed",
     samplesheet: Path | None = None,
     requested_by_id: str = "jacquard-hpc-launcher",
-    approved_by_id: str = "nathan-skene",
-    approved_by_name: str = "Nathan Skene",
+    requested_by_type: str = "service",
+    approved_by_id: str | None = None,
+    approved_by_name: str | None = None,
     approval_scope: str = "jacquard-upstream-run",
     reference_versions: Mapping[str, str] | None = None,
     output_artifacts: Sequence[tuple[str, str]] | None = None,
@@ -1640,7 +1716,18 @@ def build_execution_receipt(
     failure: str | None = None,
     contracts_dir: Path | None = None,
 ) -> dict[str, Any]:
-    """Construct and schema-validate an `agentic-lab` v0.1.0 `ExecutionReceipt`."""
+    """Construct and schema-validate an `agentic-lab` v0.1.0 `ExecutionReceipt`.
+
+    Never fabricates human sign-off: automated runs omit `approval` (`status='proposed'`), and
+    statuses requiring C9 human approval (`authorized`, `running`, `succeeded`, `failed`, `unknown`)
+    fail closed unless an explicit human `approved_by_id` is provided.
+    """
+    if status in ("authorized", "running", "succeeded", "failed", "unknown") and not approved_by_id:
+        raise ValueError(
+            f"ExecutionReceipt status={status!r} requires an explicit human approved_by_id; "
+            "automated pipeline runs must not fabricate human approval (use status='proposed' and DeliveryManifest)."
+        )
+
     now_utc = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     req_ts = requested_at or started_at or now_utc
     start_ts = started_at or req_ts
@@ -1679,20 +1766,11 @@ def build_execution_receipt(
         "idempotency_key": idempotency_key,
         "capability": "jacquard.pipeline.run",
         "requested_by": {
-            "type": "service",
+            "type": requested_by_type,
             "id": requested_by_id,
             "display_name": "neurogenomics/jacquard upstream runner",
         },
         "requested_at": req_ts,
-        "approval": {
-            "approved_by": {
-                "type": "person",
-                "id": approved_by_id,
-                "display_name": approved_by_name,
-            },
-            "approved_at": req_ts,
-            "scope": approval_scope,
-        },
         "inputs": inputs_list,
         "code_version": code_version,
         "reference_versions": dict(reference_versions or {"pipeline": code_version}),
@@ -1700,6 +1778,18 @@ def build_execution_receipt(
         "started_at": start_ts,
         "outputs": outputs_list,
     }
+    if approved_by_id:
+        approver: dict[str, Any] = {
+            "type": "person",
+            "id": approved_by_id,
+        }
+        if approved_by_name:
+            approver["display_name"] = approved_by_name
+        receipt["approval"] = {
+            "approved_by": approver,
+            "approved_at": req_ts,
+            "scope": approval_scope,
+        }
     if status in ("succeeded", "failed", "cancelled"):
         receipt["ended_at"] = end_ts
     if failure:
@@ -1718,6 +1808,376 @@ def write_execution_receipt_json(
     validate_execution_receipt(receipt, contracts_dir=contracts_dir)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(dict(receipt), indent=2) + "\n", encoding="utf-8")
+    return out_path
+
+
+def _resolve_git_commit_sha(explicit_sha: str | None = None) -> str | None:
+    """Resolve 7..40 lowercase hex git commit SHA from explicit flag, repo `.git/`, or `git rev-parse`."""
+    if explicit_sha:
+        cleaned = explicit_sha.strip().lower()
+        if _COMMIT_SHA_RE.match(cleaned):
+            return cleaned
+
+    repo_root = Path(__file__).resolve().parents[1]
+    git_dir = repo_root / ".git"
+    if git_dir.is_dir():
+        head_file = git_dir / "HEAD"
+        if head_file.is_file():
+            head_txt = head_file.read_text(encoding="utf-8").strip()
+            if _COMMIT_SHA_RE.match(head_txt.lower()):
+                return head_txt.lower()
+            if head_txt.startswith("ref: "):
+                ref_rel = head_txt[5:].strip()
+                ref_file = git_dir / ref_rel
+                if ref_file.is_file():
+                    ref_sha = ref_file.read_text(encoding="utf-8").strip().lower()
+                    if _COMMIT_SHA_RE.match(ref_sha):
+                        return ref_sha
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(repo_root), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        cand = proc.stdout.strip().lower()
+        if _COMMIT_SHA_RE.match(cand):
+            return cand
+    except OSError:
+        return None
+    except subprocess.SubprocessError:
+        return None
+    return None
+
+
+def _normalize_logical_uri(raw_path_or_uri: str | Path | None, *, fallback_uri: str) -> str:
+    """Convert filesystem paths into logical `rds://`, `onedrive://`, `s3://`, or `https://` URIs without host path leaks."""
+    if raw_path_or_uri is None:
+        return fallback_uri
+    raw = str(raw_path_or_uri).strip()
+    if not raw:
+        return fallback_uri
+    if _LOGICAL_URI_RE.match(raw):
+        return raw
+    norm = raw.replace("\\", "/")
+    for marker in ("/rds/general/project/", "/rds/general/ephemeral/"):
+        if marker in norm:
+            suffix = norm.split(marker, 1)[1].lstrip("/")
+            return f"rds://{suffix}" if suffix else fallback_uri
+    if "OneDrive" in norm:
+        suffix = norm.split("OneDrive", 1)[1].lstrip("/- ")
+        return f"onedrive://{suffix}" if suffix else fallback_uri
+    return fallback_uri
+
+
+def _extract_experiment_ids(run_id: str, sample_labels: Iterable[str]) -> list[str]:
+    """Extract canonical `SKnnn` / `Ennn` tokens, falling back to `PUBLIC:<sanitized_id>` on synthetic fixtures."""
+    found: list[str] = []
+    seen: set[str] = set()
+    for text in (run_id, *sample_labels):
+        for match in _EXPERIMENT_TOKEN_RE.finditer(str(text)):
+            tok = match.group(1)
+            if tok not in seen:
+                seen.add(tok)
+                found.append(tok)
+    if found:
+        return found
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "-", run_id.strip()).strip("-") or "synthetic-run"
+    return [f"PUBLIC:{slug}"]
+
+
+def _extract_novogene_batches(texts: Iterable[str]) -> list[str]:
+    found: list[str] = []
+    seen: set[str] = set()
+    for text in texts:
+        for match in _NOVOGENE_BATCH_RE.finditer(str(text)):
+            tok = match.group(1)
+            if tok not in seen:
+                seen.add(tok)
+                found.append(tok)
+    return found
+
+
+def _parse_numeric_or_str(raw: Any) -> int | float | str:
+    txt = str(raw).strip()
+    if re.fullmatch(r"-?\d+", txt):
+        return int(txt)
+    if re.fullmatch(r"-?\d+\.\d+", txt):
+        return float(txt)
+    return txt or "n/a"
+
+
+def _qc_flag_severity(code: str) -> str:
+    high_codes = {
+        "duplicate_dual_index_pair",
+        "all_arms_failed_gate",
+        "empty_construct_frac",
+        "r2_polyg_dark_cycle_frac",
+    }
+    medium_codes = {
+        "negative_control_carries_antibody",
+        "rrna_total_frac",
+        "post_umitools_histogram_fallback",
+        "truncated_stop_after",
+    }
+    if code in high_codes:
+        return "high"
+    if code in medium_codes:
+        return "medium"
+    return "low"
+
+
+def validate_delivery_manifest(
+    manifest_doc: Mapping[str, Any],
+    contracts_dir: Path | None = None,
+) -> None:
+    """Validate `manifest_doc` strictly against pinned `delivery-manifest.schema.json` (`0.1.0`)."""
+    doc = dict(manifest_doc)
+    bundle_doc: dict[str, Any] | None = None
+    try:
+        bundle_doc, _ = load_pinned_contracts_bundle(contracts_dir=contracts_dir)
+    except ContractPinError:
+        if contracts_dir is not None:
+            raise
+
+    if bundle_doc is not None and jsonschema is not None and referencing is not None:
+        schemas = bundle_doc.get("schemas") or {}
+        common_schema = schemas.get("common")
+        dm_schema = schemas.get("delivery-manifest")
+        if not isinstance(common_schema, dict) or not isinstance(dm_schema, dict):
+            raise ContractPinError("Pinned bundle missing 'common' or 'delivery-manifest' schema")
+        resources = []
+        for alias, sdoc in (
+            ("common.schema.json", common_schema),
+            ("../../common.schema.json", common_schema),
+            ("delivery-manifest.schema.json", dm_schema),
+        ):
+            jsonschema.Draft202012Validator.check_schema(sdoc)
+            res = referencing.Resource.from_contents(sdoc)
+            if "$id" in sdoc:
+                resources.append((str(sdoc["$id"]), res))
+            resources.append((alias, res))
+        registry = referencing.Registry().with_resources(resources)
+        validator = jsonschema.Draft202012Validator(
+            dm_schema,
+            registry=registry,
+            format_checker=jsonschema.Draft202012Validator.FORMAT_CHECKER,
+        )
+        validator.validate(doc)
+
+    # Structural Draft-2020-12 & allOf enforcement for minimal container runtimes lacking jsonschema
+    req_keys = {
+        "schema_version",
+        "delivery_id",
+        "manifest_source",
+        "captured_at",
+        "assay",
+        "pipeline",
+        "reference",
+        "locations",
+        "experiments",
+        "novogene_batches",
+        "samplesheet",
+        "arm_gate",
+        "qc_flags",
+        "artifacts",
+    }
+    missing = req_keys - set(doc.keys())
+    if missing:
+        raise ValueError(f"DeliveryManifest missing required keys: {sorted(missing)}")
+    if doc["schema_version"] != "0.1.0":
+        raise ValueError(f"Unsupported DeliveryManifest schema_version: {doc['schema_version']!r}")
+    pipe = doc["pipeline"]
+    ss = doc["samplesheet"]
+    if ss.get("hash_status") == "computed" and not _CONTENT_HASH_RE.match(str(ss.get("content_hash", ""))):
+        raise ValueError("DeliveryManifest samplesheet hash_status='computed' requires valid content_hash")
+    if ss.get("hash_status") != "computed" and "content_hash" in ss:
+        raise ValueError("DeliveryManifest samplesheet must omit content_hash when hash_status != 'computed'")
+    if doc["manifest_source"] == "pipeline_emitted" and pipe.get("run_status") == "succeeded":
+        if not _COMMIT_SHA_RE.match(str(pipe.get("commit_sha") or "")):
+            raise ValueError("pipeline_emitted succeeded DeliveryManifest requires hex commit_sha")
+        if ss.get("hash_status") != "computed":
+            raise ValueError("pipeline_emitted succeeded DeliveryManifest requires computed samplesheet hash")
+        if not doc["artifacts"]:
+            raise ValueError("pipeline_emitted succeeded DeliveryManifest requires >=1 artifact")
+    if (
+        pipe.get("truncation_stage") != "none"
+        and pipe.get("run_status") == "succeeded"
+        and not any(f.get("code") == "truncated_stop_after" for f in doc["qc_flags"])
+    ):
+        raise ValueError("Truncated succeeded DeliveryManifest requires qc_flags code='truncated_stop_after'")
+    locs = doc["locations"]
+    if not _LOGICAL_URI_RE.match(str(locs.get("raw_uri", ""))):
+        raise ValueError(f"Invalid raw_uri: {locs.get('raw_uri')!r}")
+    if locs.get("processed_uri") is not None and not _LOGICAL_URI_RE.match(str(locs["processed_uri"])):
+        raise ValueError(f"Invalid processed_uri: {locs['processed_uri']!r}")
+
+
+def build_delivery_manifest(
+    *,
+    delivery_id: str,
+    code_version: str,
+    manifest_source: str | None = None,
+    assay: str | None = None,
+    commit_sha: str | None = None,
+    pinned_revision: bool = False,
+    nextflow_session_id: str | None = None,
+    nextflow_version: str | None = None,
+    truncation_stage: str = "none",
+    star_bam_status: str = "not_applicable",
+    run_status: str = "succeeded",
+    launched_by_type: str = "service",
+    launched_by_id: str = "jacquard-nextflow-runner",
+    launched_by_name: str | None = "neurogenomics/jacquard pipeline runner",
+    started_at: str | None = None,
+    ended_at: str | None = None,
+    reference_build_id: str = "unspecified_reference",
+    reference_index_digest: str | None = None,
+    raw_uri: str | None = None,
+    processed_uri: str | None = None,
+    experiments: Sequence[str] | None = None,
+    novogene_batches: Sequence[str] | None = None,
+    samplesheet: Path | None = None,
+    sample_count: int = 0,
+    arm_gate_by_sample: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
+    qc_flags_rows: Sequence[Mapping[str, str]] | None = None,
+    artifact_specs: Sequence[Mapping[str, Any]] | None = None,
+    contracts_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Construct and schema-validate a `DeliveryManifest@0.1.0` document."""
+    now_utc = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    end_ts = ended_at or now_utc
+    resolved_sha = _resolve_git_commit_sha(commit_sha)
+
+    has_samplesheet = samplesheet is not None and samplesheet.is_file()
+    effective_source = manifest_source
+    if effective_source is None:
+        if has_samplesheet and resolved_sha is not None and (artifact_specs or ()):
+            effective_source = "pipeline_emitted"
+        else:
+            effective_source = "rds_filesystem_audit"
+
+    ss_block: dict[str, Any] = {
+        "hash_status": "computed" if has_samplesheet else "unavailable",
+        "sample_count": max(0, int(sample_count)),
+    }
+    if has_samplesheet and samplesheet is not None:
+        ss_block["content_hash"] = sha256_prefixed(samplesheet)
+
+    arm_gate_entries: list[dict[str, Any]] = []
+    seen_arms: set[str] = set()
+    for sample_lbl in sorted(arm_gate_by_sample or {}):
+        for row in (arm_gate_by_sample or {})[sample_lbl]:
+            arm_name = str(row["arm"])
+            seen_arms.add(arm_name)
+            arm_gate_entries.append(
+                {
+                    "sample_label": sample_lbl,
+                    "arm": arm_name,
+                    "target_index": str(row["tgidx"]),
+                    "reads": int(row["reads"]),
+                    "threshold": int(row["threshold"]),
+                    "passed": str(row["status"]) == "PASS",
+                }
+            )
+
+    resolved_assay = assay
+    if not resolved_assay:
+        if "sctip" in seen_arms and "scrna" in seen_arms:
+            resolved_assay = "multiome"
+        elif "sctip" in seen_arms:
+            resolved_assay = "sctip"
+        elif "scrna" in seen_arms:
+            resolved_assay = "scrna"
+        else:
+            resolved_assay = "multiome"
+
+    qc_entries: list[dict[str, Any]] = []
+    for frow in qc_flags_rows or ():
+        metric_code = str(frow["metric"]).strip() or "qc_flag"
+        qc_entries.append(
+            {
+                "sample_label": str(frow["sample"]).strip() or "_run",
+                "code": metric_code,
+                "severity": _qc_flag_severity(metric_code),
+                "metric": metric_code,
+                "observed_value": _parse_numeric_or_str(frow["value"]),
+                "threshold": _parse_numeric_or_str(frow["threshold"]),
+                "detail": str(frow["rule"]).strip() or "threshold breached",
+            }
+        )
+
+    launcher_actor: dict[str, Any] = {
+        "type": launched_by_type,
+        "id": launched_by_id,
+    }
+    if launched_by_name:
+        launcher_actor["display_name"] = launched_by_name
+
+    pipeline_block: dict[str, Any] = {
+        "repo": "neurogenomics/jacquard",
+        "version": code_version,
+        "commit_sha": resolved_sha,
+        "pinned_revision": bool(pinned_revision),
+        "nextflow_session_id": nextflow_session_id,
+        "nextflow_version": nextflow_version,
+        "truncation_stage": truncation_stage,
+        "star_bam_status": star_bam_status,
+        "run_status": run_status,
+        "launched_by": launcher_actor,
+    }
+    if started_at:
+        pipeline_block["started_at"] = started_at
+    if end_ts:
+        pipeline_block["ended_at"] = end_ts
+
+    ref_block: dict[str, Any] = {
+        "build_id": reference_build_id.strip() or "unspecified_reference",
+        "standin_rrna_prefixes_masked": list(DEFAULT_STANDIN_PREFIXES),
+    }
+    if reference_index_digest:
+        ref_block["index_digest"] = reference_index_digest
+
+    norm_raw_uri = _normalize_logical_uri(raw_uri, fallback_uri=f"rds://deliveries/{delivery_id}/raw")
+    norm_proc_uri = _normalize_logical_uri(
+        processed_uri,
+        fallback_uri=f"rds://deliveries/{delivery_id}/processed/{code_version}",
+    )
+
+    manifest_doc: dict[str, Any] = {
+        "schema_version": "0.1.0",
+        "delivery_id": delivery_id,
+        "manifest_source": effective_source,
+        "captured_at": end_ts,
+        "assay": resolved_assay,
+        "pipeline": pipeline_block,
+        "reference": ref_block,
+        "locations": {
+            "raw_uri": norm_raw_uri,
+            "processed_uri": norm_proc_uri,
+        },
+        "experiments": list(experiments) if experiments else _extract_experiment_ids(delivery_id, ()),
+        "novogene_batches": list(novogene_batches or ()),
+        "samplesheet": ss_block,
+        "arm_gate": arm_gate_entries,
+        "qc_flags": qc_entries,
+        "artifacts": [dict(a) for a in (artifact_specs or ())],
+    }
+
+    validate_delivery_manifest(manifest_doc, contracts_dir=contracts_dir)
+    return manifest_doc
+
+
+def write_delivery_manifest_json(
+    manifest_doc: Mapping[str, Any],
+    out_path: Path,
+    contracts_dir: Path | None = None,
+) -> Path:
+    """Validate and write `delivery_manifest.json`."""
+    validate_delivery_manifest(manifest_doc, contracts_dir=contracts_dir)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(dict(manifest_doc), indent=2) + "\n", encoding="utf-8")
     return out_path
 
 
@@ -1810,6 +2270,91 @@ def _tally_rrna_from_bam(bam_path: Path, max_reads: int = 50_000) -> Counter[str
     return tally
 
 
+def _link_or_copy(src: Path, dst: Path) -> None:
+    if dst.exists():
+        return
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        os.symlink(src.resolve(), dst)
+    except OSError:
+        if src.is_dir():
+            shutil.copytree(src, dst)
+        else:
+            shutil.copy2(src, dst)
+
+
+def populate_run_dir_from_flat_inputs(
+    run_dir: Path,
+    *,
+    flat_inputs_dir: Path | None = None,
+    arm_gate_file: Path | None = None,
+) -> None:
+    """Arrange Nextflow-staged channel artifacts into `run_dir` layout without racing `publishDir`."""
+    run_dir.mkdir(parents=True, exist_ok=True)
+    if arm_gate_file is not None and arm_gate_file.is_file():
+        _link_or_copy(arm_gate_file, run_dir / "pipeline_info" / "arm_gate.tsv")
+    if flat_inputs_dir is None or not flat_inputs_dir.is_dir():
+        return
+
+    for entry in sorted(flat_inputs_dir.iterdir()):
+        name = entry.name
+        if name.startswith(".") or name == "NO_FILE":
+            continue
+        if entry.is_dir() and name.endswith(".Solo.out"):
+            arm_id = name.removesuffix(".Solo.out")
+            _link_or_copy(entry, run_dir / "star" / arm_id / name)
+        elif name.endswith(".bowtie2.log"):
+            arm_id = name.removesuffix(".bowtie2.log")
+            _link_or_copy(entry, run_dir / "bowtie2" / arm_id / name)
+        elif name.endswith(".tagged.bam"):
+            arm_id = name.removesuffix(".tagged.bam")
+            _link_or_copy(entry, run_dir / "tagqname" / arm_id / name)
+        elif name.endswith(".linear_dedup.bam"):
+            arm_id = name.removesuffix(".linear_dedup.bam")
+            _link_or_copy(entry, run_dir / "lineardedup" / arm_id / name)
+        elif name.endswith(".linear_dedup_stats.txt"):
+            arm_id = name.removesuffix(".linear_dedup_stats.txt")
+            _link_or_copy(entry, run_dir / "lineardedup" / arm_id / name)
+        elif name.endswith(".Aligned.sortedByCoord.out.bam"):
+            arm_id = name.removesuffix(".Aligned.sortedByCoord.out.bam")
+            _link_or_copy(entry, run_dir / "star" / arm_id / name)
+        elif name.endswith((".none.r1.fastq.gz", ".none.r2.fastq.gz")):
+            sample = name.split(".none.", 1)[0]
+            _link_or_copy(entry, run_dir / "carmack" / "preparereads" / sample / "scrna" / name)
+        elif name.endswith(".raw_r1.fastq.gz"):
+            sample = name.removesuffix(".raw_r1.fastq.gz")
+            _link_or_copy(entry, run_dir / "raw_fastqs" / f"{sample}_R1.fastq.gz")
+        elif name.endswith(".raw_r2.fastq.gz"):
+            sample = name.removesuffix(".raw_r2.fastq.gz")
+            _link_or_copy(entry, run_dir / "raw_fastqs" / f"{sample}_R2.fastq.gz")
+        elif name.endswith(".log"):
+            arm_id = name.removesuffix(".log")
+            _link_or_copy(entry, run_dir / "umitools" / arm_id / name)
+        elif name.endswith(".bam"):
+            arm_id = name.removesuffix(".bam")
+            _link_or_copy(entry, run_dir / "umitools" / arm_id / name)
+
+
+def _artifact_entry(
+    path: Path,
+    *,
+    role: str,
+    sample_label: str,
+    relative_path: str,
+    target_index: str | None = None,
+) -> dict[str, Any]:
+    entry: dict[str, Any] = {
+        "role": role,
+        "sample_label": sample_label,
+        "relative_path": relative_path,
+        "content_hash": sha256_prefixed(path),
+        "size_bytes": int(path.stat().st_size),
+    }
+    if target_index is not None:
+        entry["target_index"] = target_index
+    return entry
+
+
 def run_upstream_qc(
     *,
     run_dir: Path,
@@ -1822,13 +2367,41 @@ def run_upstream_qc(
     contracts_dir: Path | None = None,
     max_fastq_reads: int = 10_000,
     min_mapq: int = 30,
+    stop_after: str | None = None,
+    solo_bam_requested: bool | None = None,
+    commit_sha: str | None = None,
+    pinned_revision: bool = False,
+    nextflow_session_id: str | None = None,
+    nextflow_version: str | None = None,
+    reference_build_id: str = "unspecified_reference",
+    raw_uri: str | None = None,
+    processed_uri: str | None = None,
+    assay: str | None = None,
+    manifest_source: str | None = None,
+    launched_by_type: str = "service",
+    launched_by_id: str = "jacquard-nextflow-runner",
+    launched_by_name: str | None = "neurogenomics/jacquard pipeline runner",
+    approved_by_id: str | None = None,
+    approved_by_name: str | None = None,
+    flat_inputs_dir: Path | None = None,
+    arm_gate_file: Path | None = None,
 ) -> dict[str, Any]:
     """Scan a `jacquard` output directory (plus optional `samplesheet.csv`) and emit all upstream QC contracts."""
     out_dir.mkdir(parents=True, exist_ok=True)
+    if flat_inputs_dir is not None or arm_gate_file is not None:
+        populate_run_dir_from_flat_inputs(
+            run_dir,
+            flat_inputs_dir=flat_inputs_dir,
+            arm_gate_file=arm_gate_file,
+        )
+    truncation_stage = (stop_after or "none").strip() or "none"
 
     fastq_qc_by_sample: dict[str, dict[str, Any]] = {}
     raw_fastqs_by_sample: dict[str, tuple[Path, Path]] = {}
     extra_flags: list[dict[str, str]] = []
+    ss_sample_names: list[str] = []
+    novogene_texts: list[str] = [run_id]
+
     if samplesheet is not None and samplesheet.is_file():
         with open(samplesheet, encoding="utf-8") as fh:
             ss_rows = list(csv.DictReader(fh))
@@ -1836,9 +2409,24 @@ def run_upstream_qc(
         seen_samples: set[str] = set()
         for row in ss_rows:
             sample = row["sample"].strip()
+            fq1_str = row.get("fastq_1", "").strip()
+            fq2_str = row.get("fastq_2", "").strip()
+            novogene_texts.extend([fq1_str, fq2_str])
+            if sample and sample not in ss_sample_names:
+                ss_sample_names.append(sample)
             if sample in seen_samples:
                 continue
-            fq1, fq2 = Path(row["fastq_1"].strip()), Path(row["fastq_2"].strip())
+            fq1, fq2 = Path(fq1_str), Path(fq2_str)
+            if not (fq1.is_file() and fq2.is_file()):
+                staged_r1 = run_dir / "raw_fastqs" / f"{sample}_R1.fastq.gz"
+                staged_r2 = run_dir / "raw_fastqs" / f"{sample}_R2.fastq.gz"
+                if staged_r1.is_file() and staged_r2.is_file():
+                    fq1, fq2 = staged_r1, staged_r2
+                elif flat_inputs_dir is not None and fq1_str and fq2_str:
+                    flat_r1 = flat_inputs_dir / Path(fq1_str).name
+                    flat_r2 = flat_inputs_dir / Path(fq2_str).name
+                    if flat_r1.is_file() and flat_r2.is_file():
+                        fq1, fq2 = flat_r1, flat_r2
             if fq1.is_file() and fq2.is_file():
                 raw_fastqs_by_sample[sample] = (fq1, fq2)
                 fastq_qc_by_sample[sample] = inspect_fastq_construct_and_polyg(
@@ -1849,11 +2437,23 @@ def run_upstream_qc(
                 )
                 seen_samples.add(sample)
 
+    if truncation_stage != "none":
+        extra_flags.append(
+            {
+                "sample": "_run",
+                "metric": "truncated_stop_after",
+                "value": truncation_stage,
+                "threshold": "none",
+                "rule": f"pipeline stopped early at --stop_after {truncation_stage}",
+            }
+        )
+
     arm_gate_path = run_dir / "pipeline_info" / "arm_gate.tsv"
     arm_gate_by_sample = parse_arm_gate_tsv(arm_gate_path) if arm_gate_path.is_file() else {}
 
     # Branch-local read-fate ledgers for every scTIP arm with bowtie2 + umitools logs
     ledgers_written: list[str] = []
+    ledger_meta: list[tuple[Path, str, str]] = []
     bowtie2_root = run_dir / "bowtie2"
     if bowtie2_root.is_dir():
         for bt2_log in sorted(bowtie2_root.glob("*/*.bowtie2.log")):
@@ -1875,15 +2475,17 @@ def run_upstream_qc(
                 )
                 l_out = write_read_fate_ledger_tsv(ledger, out_dir / f"{arm_id}.read_fate_ledger.tsv")
                 ledgers_written.append(str(l_out))
+                ledger_meta.append((l_out, sample_name, tgidx))
 
     # Target-preserving (`<sample>.<tgidx>.molecule_histogram.tsv`) pre-UMI molecule multiplicity histograms.
     # Priority order:
     #   1. Existing `carmack linear-dedup` histogram in `lineardedup/<arm_id>/`
-    #   2. Pre-`umitools` alignment BAM in `bowtie2/<arm_id>/` or `samtools/<arm_id>/`
+    #   2. Pre-`umitools` tagged BAM in `tagqname/<arm_id>/`, `bowtie2/<arm_id>/`, or `samtools/<arm_id>/`
     #   3. Post-`umitools` BAM in `umitools/<arm_id>/` ONLY as flagged fallback (`post_umitools_histogram_fallback`)
     histograms_written: list[str] = []
+    histogram_meta: list[tuple[Path, str, str, str]] = []
     candidate_arms: set[str] = set()
-    for sub_name in ("lineardedup", "bowtie2", "samtools", "umitools"):
+    for sub_name in ("lineardedup", "tagqname", "bowtie2", "samtools", "umitools"):
         sub_root = run_dir / sub_name
         if sub_root.is_dir():
             for child in sorted(sub_root.iterdir()):
@@ -1891,7 +2493,10 @@ def run_upstream_qc(
                     candidate_arms.add(child.name)
 
     for arm_id in sorted(candidate_arms):
-        sample_name = arm_id.rsplit(".", 1)[0] if "." in arm_id else arm_id
+        if "." in arm_id:
+            sample_name, tgidx = arm_id.rsplit(".", 1)
+        else:
+            sample_name, tgidx = arm_id, "TGIDX"
         h_target = out_dir / f"{arm_id}.molecule_histogram.tsv"
         lin_dir = run_dir / "lineardedup" / arm_id
         existing_lin_hist = next(
@@ -1908,16 +2513,14 @@ def run_upstream_qc(
         pre_umi_bam = next(
             (
                 p
-                for root_name in ("bowtie2", "samtools")
+                for root_name in ("tagqname", "bowtie2", "samtools")
                 if (run_dir / root_name / arm_id).is_dir()
                 for p in sorted((run_dir / root_name / arm_id).glob("*.bam"))
             ),
             None,
         )
         post_umi_bam = next(
-            (p for p in sorted((run_dir / "umitools" / arm_id).glob("*.bam")))
-            if (run_dir / "umitools" / arm_id).is_dir()
-            else iter(()),
+            (p for p in sorted((run_dir / "umitools" / arm_id).glob("*.bam"))) if (run_dir / "umitools" / arm_id).is_dir() else iter(()),
             None,
         )
 
@@ -1945,6 +2548,7 @@ def run_upstream_qc(
 
         if wrote_hist:
             histograms_written.append(str(h_target))
+            histogram_meta.append((h_target, "molecule_histogram_tip", sample_name, tgidx))
             if lin_dir.is_dir():
                 mirror_path = lin_dir / f"{arm_id}.molecule_histogram.tsv"
                 if mirror_path.resolve() != h_target.resolve() and not mirror_path.is_file():
@@ -1953,9 +2557,15 @@ def run_upstream_qc(
     # GTF-independent 4-bucket rRNA attribution + STAR RNA molecule family histograms for scRNA arms
     rrna_by_sample: dict[str, dict[str, Any]] = {}
     rrna_files_written: list[str] = []
+    rrna_meta: list[tuple[Path, str]] = []
+    star_solo_dirs: list[Path] = []
+    any_star_bam_measured = False
+    star_matrix_artifacts: list[tuple[Path, str, str]] = []
+
     star_root = run_dir / "star"
     if star_root.is_dir():
         for solo_dir in sorted(star_root.glob("*/*.Solo.out")):
+            star_solo_dirs.append(solo_dir)
             arm_id = solo_dir.parent.name
             sample_name = arm_id.removesuffix(".none")
             prep_dir = run_dir / "carmack" / "preparereads" / sample_name / "scrna"
@@ -1969,10 +2579,17 @@ def run_upstream_qc(
                 if rna_hist:
                     rna_h_out = write_molecule_histogram_tsv(rna_hist, out_dir / f"{sample_name}.none.molecule_histogram.tsv")
                     histograms_written.append(str(rna_h_out))
+                    histogram_meta.append((rna_h_out, "molecule_histogram_rna", sample_name, "NONE"))
 
             gf_dir = solo_dir / "GeneFull_ExonOverIntron" / "raw"
             if not gf_dir.is_dir():
                 gf_dir = solo_dir / "GeneFull" / "raw"
+            if gf_dir.is_dir():
+                for mtx_name in ("umiDedup-Exact.mtx.gz", "umiDedup-Exact.mtx", "umiDedup-1MM_All.mtx.gz", "matrix.mtx.gz", "matrix.mtx"):
+                    cand_mtx = gf_dir / mtx_name
+                    if cand_mtx.is_file():
+                        star_matrix_artifacts.append((cand_mtx, sample_name, cand_mtx.relative_to(run_dir).as_posix()))
+                        break
             gene_sums = _load_star_matrix_gene_sums(gf_dir) if gf_dir.is_dir() else {}
             standin_umis = round(sum(v for g, v in gene_sums.items() if is_standin_rrna_feature(g)))
             non_standin_umis = round(sum(v for g, v in gene_sums.items() if not is_standin_rrna_feature(g)))
@@ -2005,6 +2622,7 @@ def run_upstream_qc(
                 mapped_tally = _tally_rrna_from_bam(star_bams[0], max_reads=max(max_fastq_reads * 5, 50_000))
                 if sum(mapped_tally.values()) > 0:
                     mapped_status = "measured_star_bam"
+                    any_star_bam_measured = True
 
             rrna_res = compute_rrna_4bucket(
                 sample=sample_name,
@@ -2023,6 +2641,7 @@ def run_upstream_qc(
             rrna_by_sample[sample_name] = rrna_res
             r_out = write_rrna_4bucket_tsv(rrna_res, out_dir / f"{sample_name}.rrna_4bucket.tsv")
             rrna_files_written.append(str(r_out))
+            rrna_meta.append((r_out, sample_name))
 
     flags = evaluate_qc_flags(
         fastq_qc_by_sample=fastq_qc_by_sample,
@@ -2034,6 +2653,7 @@ def run_upstream_qc(
 
     output_refs: list[tuple[str, str]] = [
         ("jacquard:qc_flags", f"{run_id}/QC_FLAGS.tsv"),
+        ("jacquard:delivery_manifest", f"{run_id}/delivery_manifest.json"),
     ]
     for p_str in ledgers_written:
         output_refs.append(("jacquard:read_fate_ledger", f"{run_id}/{Path(p_str).name}"))
@@ -2042,11 +2662,16 @@ def run_upstream_qc(
     for p_str in rrna_files_written:
         output_refs.append(("jacquard:rrna_4bucket", f"{run_id}/{Path(p_str).name}"))
 
+    receipt_status = "succeeded" if approved_by_id else "proposed"
     receipt = build_execution_receipt(
         run_id=run_id,
         code_version=code_version,
-        status="succeeded",
+        status=receipt_status,
         samplesheet=samplesheet,
+        requested_by_id=launched_by_id,
+        requested_by_type=launched_by_type,
+        approved_by_id=approved_by_id,
+        approved_by_name=approved_by_name,
         output_artifacts=output_refs,
         started_at=started_at,
         ended_at=ended_at,
@@ -2058,6 +2683,147 @@ def run_upstream_qc(
         contracts_dir=contracts_dir,
     )
 
+    if truncation_stage != "none" or not star_solo_dirs:
+        star_bam_status = "not_applicable"
+    elif any_star_bam_measured:
+        star_bam_status = "measured"
+    elif solo_bam_requested is True:
+        star_bam_status = "missing_unexpected"
+    else:
+        star_bam_status = "not_requested_solo_bam_false"
+
+    artifact_specs: list[dict[str, Any]] = [
+        _artifact_entry(
+            qc_flags_path,
+            role="qc_flags",
+            sample_label="_run",
+            relative_path="upstream_qc/QC_FLAGS.tsv",
+        ),
+        _artifact_entry(
+            receipt_path,
+            role="execution_receipt",
+            sample_label="_run",
+            relative_path=f"upstream_qc/{receipt_path.name}",
+        ),
+    ]
+    if arm_gate_path.is_file():
+        artifact_specs.append(
+            _artifact_entry(
+                arm_gate_path,
+                role="arm_gate",
+                sample_label="_run",
+                relative_path="pipeline_info/arm_gate.tsv",
+            )
+        )
+    if samplesheet is not None and samplesheet.is_file():
+        artifact_specs.append(
+            _artifact_entry(
+                samplesheet,
+                role="samplesheet",
+                sample_label="_run",
+                relative_path=f"pipeline_info/{samplesheet.name}",
+            )
+        )
+    for l_path, s_name, tgidx in ledger_meta:
+        artifact_specs.append(
+            _artifact_entry(
+                l_path,
+                role="read_fate_ledger",
+                sample_label=s_name,
+                target_index=tgidx,
+                relative_path=f"upstream_qc/{l_path.name}",
+            )
+        )
+    for h_path, h_role, s_name, tgidx in histogram_meta:
+        artifact_specs.append(
+            _artifact_entry(
+                h_path,
+                role=h_role,
+                sample_label=s_name,
+                target_index=tgidx,
+                relative_path=f"upstream_qc/{h_path.name}",
+            )
+        )
+    for r_path, s_name in rrna_meta:
+        artifact_specs.append(
+            _artifact_entry(
+                r_path,
+                role="rrna_4bucket",
+                sample_label=s_name,
+                target_index="NONE",
+                relative_path=f"upstream_qc/{r_path.name}",
+            )
+        )
+    if (run_dir / "lineardedup").is_dir():
+        for lin_bam in sorted((run_dir / "lineardedup").glob("*/*.linear_dedup.bam")):
+            arm_id = lin_bam.parent.name
+            s_name, tgidx = arm_id.rsplit(".", 1) if "." in arm_id else (arm_id, "TGIDX")
+            artifact_specs.append(
+                _artifact_entry(
+                    lin_bam,
+                    role="lineardedup_bam",
+                    sample_label=s_name,
+                    target_index=tgidx,
+                    relative_path=lin_bam.relative_to(run_dir).as_posix(),
+                )
+            )
+    for mtx_path, s_name, rel_mtx in star_matrix_artifacts:
+        artifact_specs.append(
+            _artifact_entry(
+                mtx_path,
+                role="star_matrix_raw",
+                sample_label=s_name,
+                target_index="NONE",
+                relative_path=rel_mtx,
+            )
+        )
+
+    known_samples = sorted(
+        set(ss_sample_names)
+        | set(arm_gate_by_sample.keys())
+        | set(rrna_by_sample.keys())
+        | {s for _, s, _ in ledger_meta}
+        | {s for _, _, s, _ in histogram_meta}
+    )
+    sample_count = len(ss_sample_names) if ss_sample_names else len(known_samples)
+    experiments = _extract_experiment_ids(run_id, known_samples)
+    novogene_batches = _extract_novogene_batches(novogene_texts)
+
+    delivery_manifest = build_delivery_manifest(
+        delivery_id=run_id,
+        code_version=code_version,
+        manifest_source=manifest_source,
+        assay=assay,
+        commit_sha=commit_sha,
+        pinned_revision=pinned_revision,
+        nextflow_session_id=nextflow_session_id,
+        nextflow_version=nextflow_version,
+        truncation_stage=truncation_stage,
+        star_bam_status=star_bam_status,
+        run_status="succeeded",
+        launched_by_type=launched_by_type,
+        launched_by_id=launched_by_id,
+        launched_by_name=launched_by_name,
+        started_at=started_at,
+        ended_at=ended_at,
+        reference_build_id=reference_build_id,
+        raw_uri=raw_uri,
+        processed_uri=processed_uri,
+        experiments=experiments,
+        novogene_batches=novogene_batches,
+        samplesheet=samplesheet,
+        sample_count=sample_count,
+        arm_gate_by_sample=arm_gate_by_sample,
+        qc_flags_rows=flags,
+        artifact_specs=artifact_specs,
+        contracts_dir=contracts_dir,
+    )
+    delivery_manifest_path = write_delivery_manifest_json(
+        delivery_manifest,
+        out_dir / "delivery_manifest.json",
+        contracts_dir=contracts_dir,
+    )
+
     return {
         "run_id": run_id,
         "qc_flags_path": str(qc_flags_path),
@@ -2066,22 +2832,60 @@ def run_upstream_qc(
         "histograms_written": histograms_written,
         "rrna_files_written": rrna_files_written,
         "execution_receipt_path": str(receipt_path),
+        "delivery_manifest_path": str(delivery_manifest_path),
     }
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--run-dir", required=True, type=Path, help="jacquard output directory")
+    parser.add_argument("--run-dir", required=True, type=Path, help="jacquard output or staged run directory")
     parser.add_argument("--out-dir", required=True, type=Path, help="Directory to write upstream QC artifacts")
     parser.add_argument("--run-id", required=True, help="Delivery or run identifier (e.g. sctip-30112026-SK728)")
     parser.add_argument("--code-version", default="jacquard_v0.2.0", help="SemVer jacquard tag or version string")
     parser.add_argument("--samplesheet", type=Path, default=None, help="Optional input samplesheet.csv for raw FASTQ QC")
     parser.add_argument("--started-at", default=None, help="ISO-8601 UTC start timestamp")
     parser.add_argument("--ended-at", default=None, help="ISO-8601 UTC completion timestamp")
-    parser.add_argument("--contracts-dir", type=Path, default=None, help="Optional path to agentic-lab/contracts")
+    parser.add_argument("--contracts-dir", type=Path, default=None, help="Optional path to pinned contracts directory")
     parser.add_argument("--max-fastq-reads", type=int, default=10_000, help="Max raw FASTQ pairs sampled per sample")
     parser.add_argument("--min-mapq", type=int, default=30, help="Minimum MAPQ for molecule histogram counting")
+    parser.add_argument(
+        "--stop-after",
+        default=None,
+        choices=["none", "barcodes", "umis", "targets", "readprep", "gate"],
+        help="Pipeline --stop_after stage when truncated",
+    )
+    parser.add_argument(
+        "--solo-bam",
+        default=None,
+        choices=["true", "false"],
+        help="Whether --solo_bam was requested on STARsolo",
+    )
+    parser.add_argument("--commit-sha", default=None, help="Git commit SHA of the pipeline revision")
+    parser.add_argument("--pinned-revision", action="store_true", help="Whether the run used an immutable pinned tag/commit")
+    parser.add_argument("--nextflow-session-id", default=None, help="Nextflow workflow.sessionId")
+    parser.add_argument("--nextflow-version", default=None, help="Nextflow runtime version")
+    parser.add_argument("--reference-build", default="unspecified_reference", help="Reference genome build identifier")
+    parser.add_argument("--raw-uri", default=None, help="Logical URI (rds://, s3://, onedrive://, https://) for raw delivery")
+    parser.add_argument("--processed-uri", default=None, help="Logical URI for processed output directory")
+    parser.add_argument("--assay", default=None, help="Explicit assay override for DeliveryManifest")
+    parser.add_argument(
+        "--manifest-source",
+        default=None,
+        choices=["pipeline_emitted", "rds_filesystem_audit", "static_inventory_projection"],
+        help="DeliveryManifest manifest_source override",
+    )
+    parser.add_argument("--launched-by-type", default="service", choices=["person", "agent", "service"])
+    parser.add_argument("--launched-by-id", default="jacquard-nextflow-runner")
+    parser.add_argument("--launched-by-name", default="neurogenomics/jacquard pipeline runner")
+    parser.add_argument("--approved-by-id", default=None, help="Explicit human C9 approver ID (never defaulted)")
+    parser.add_argument("--approved-by-name", default=None, help="Explicit human C9 approver display name")
+    parser.add_argument("--flat-inputs-dir", type=Path, default=None, help="Optional directory of Nextflow-staged channel outputs")
+    parser.add_argument("--arm-gate", type=Path, default=None, help="Optional explicit path to arm_gate.tsv")
     args = parser.parse_args(argv)
+
+    solo_bam_bool: bool | None = None
+    if args.solo_bam is not None:
+        solo_bam_bool = args.solo_bam == "true"
 
     try:
         run_upstream_qc(
@@ -2095,6 +2899,24 @@ def main(argv: list[str] | None = None) -> int:
             contracts_dir=args.contracts_dir,
             max_fastq_reads=args.max_fastq_reads,
             min_mapq=args.min_mapq,
+            stop_after=None if args.stop_after in (None, "none") else args.stop_after,
+            solo_bam_requested=solo_bam_bool,
+            commit_sha=args.commit_sha,
+            pinned_revision=bool(args.pinned_revision),
+            nextflow_session_id=args.nextflow_session_id,
+            nextflow_version=args.nextflow_version,
+            reference_build_id=args.reference_build,
+            raw_uri=args.raw_uri,
+            processed_uri=args.processed_uri,
+            assay=args.assay,
+            manifest_source=args.manifest_source,
+            launched_by_type=args.launched_by_type,
+            launched_by_id=args.launched_by_id,
+            launched_by_name=args.launched_by_name,
+            approved_by_id=args.approved_by_id,
+            approved_by_name=args.approved_by_name,
+            flat_inputs_dir=args.flat_inputs_dir,
+            arm_gate_file=args.arm_gate,
         )
     except Exception as exc:  # noqa: BLE001
         print(f"ERROR: {exc}", file=sys.stderr)
