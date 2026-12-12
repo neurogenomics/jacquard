@@ -22,11 +22,11 @@ test:
 
 # Python linters
 lint:
-    source .venv/bin/activate && black --check bin/ lib/ && isort --check-only bin/ lib/ && ruff check bin/ lib/
+    source .venv/bin/activate && black --check bin/ lib/ tests/python/ && isort --check-only bin/ lib/ tests/python/ && ruff check bin/ lib/ tests/python/
 
 # Autoformat Python
 fmt:
-    source .venv/bin/activate && black bin/ lib/ && isort bin/ lib/ && ruff check --fix bin/ lib/
+    source .venv/bin/activate && black bin/ lib/ tests/python/ && isort bin/ lib/ tests/python/ && ruff check --fix bin/ lib/ tests/python/
 
 # nf-core pipeline linting
 nf-lint:

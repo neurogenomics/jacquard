@@ -1,0 +1,115 @@
+name: "tipseq_upstream_qc"
+description: Emit upstream read-fate ledgers, pre-UMI molecule histograms, 4-bucket rRNA tables, QC flags, and a schema-validated DeliveryManifest JSON
+keywords:
+  - single-cell
+  - multiome
+  - qc
+  - manifest
+tools:
+  - "pysam":
+      description: "Python interface to htslib SAM/BAM/CRAM files"
+      homepage: "https://github.com/pysam-developers/pysam"
+      documentation: "https://pysam.readthedocs.io/"
+      tool_dev_url: "https://github.com/pysam-developers/pysam"
+
+input:
+  - run_id:
+      type: string
+      description: Delivery or run identifier
+  - samplesheet:
+      type: file
+      description: Input CSV samplesheet hashed and audited for index collisions and control-antibody contradictions
+      pattern: "*.csv"
+  - arm_gate:
+      type: file
+      description: Consolidated arm gate verdict table
+      pattern: "arm_gate.tsv"
+  - stage_files:
+      type: file
+      description: Staged BAMs, alignment/deduplication logs, STARsolo raw matrices, and prepared FASTQ reads
+  - contracts_dir:
+      type: directory
+      description: Pinned contract bundle directory containing UPSTREAM_PIN.json
+  - code_version:
+      type: string
+      description: Pipeline semantic version tag
+  - commit_sha:
+      type: string
+      description: Git commit SHA of the running pipeline revision
+  - pinned_revision:
+      type: boolean
+      description: Whether the pipeline was launched from an immutable pinned revision
+  - session_id:
+      type: string
+      description: Nextflow workflow session UUID
+  - nf_version:
+      type: string
+      description: Nextflow runtime version string
+  - solo_bam:
+      type: boolean
+      description: Whether STARsolo coordinate-sorted BAM emission was requested
+  - min_mapq:
+      type: integer
+      description: Minimum MAPQ threshold applied to pre-UMI molecule multiplicity counting
+  - reference_build:
+      type: string
+      description: Reference genome build identifier
+
+output:
+  delivery_manifest:
+    - "delivery_manifest.json":
+        type: file
+        description: Schema-validated DeliveryManifest v0.1.0 JSON with SHA-256 digests and byte sizes
+        pattern: "delivery_manifest.json"
+  qc_flags:
+    - "QC_FLAGS.tsv":
+        type: file
+        description: Sample- and run-level upstream QC anomaly table
+        pattern: "QC_FLAGS.tsv"
+  execution_receipt:
+    - "*.execution_receipt.json":
+        type: file
+        description: Unapproved proposal ExecutionReceipt JSON
+        pattern: "*.execution_receipt.json"
+  molecule_histograms:
+    - "*.molecule_histogram.tsv":
+        type: file
+        description: Target-indexed pre-UMI and STAR RNA molecule multiplicity spectra
+        pattern: "*.molecule_histogram.tsv"
+  read_fate_ledgers:
+    - "*.read_fate_ledger.tsv":
+        type: file
+        description: Additive scTIP branch read-fate conservation ledgers
+        pattern: "*.read_fate_ledger.tsv"
+  rrna_4bucket:
+    - "*.rrna_4bucket.tsv":
+        type: file
+        description: GTF-independent 4-bucket rRNA attribution across raw, prepared, and mapped denominators
+        pattern: "*.rrna_4bucket.tsv"
+  versions_python:
+    - - "${task.process}":
+          type: string
+          description: Name of the emitting process
+      - "python":
+          type: string
+          description: Name of the tool
+      - version:
+          type: string
+          description: Python interpreter version
+  versions_pysam:
+    - - "${task.process}":
+          type: string
+          description: Name of the emitting process
+      - "pysam":
+          type: string
+          description: Name of the tool
+      - version:
+          type: string
+          description: pysam library version
+
+authors:
+  - "@HDash"
+  - "@chris-cheshire"
+maintainers:
+  - "@HDash"
+  - "@chris-cheshire"

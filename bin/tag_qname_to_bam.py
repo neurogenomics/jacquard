@@ -24,11 +24,16 @@ QNAME_TAGS = {"CB": "CB", "UR": "UB"}
 def qname_tags(qname: str) -> tuple[str, dict[str, str]]:
     """Split a carmack QNAME into its bare read id and the BAM tags its fields carry."""
     read_id, *fields = qname.split("|")
-    tags = {}
+    if not read_id or any(ch.isspace() for ch in read_id):
+        raise ValueError(f"Read '{qname}' carries an empty or whitespace-containing bare read id.")
+    tags: dict[str, str] = {}
     for field in fields:
         key, separator, value = field.partition("=")
         if separator and key in QNAME_TAGS:
-            tags[QNAME_TAGS[key]] = value
+            mapped_tag = QNAME_TAGS[key]
+            if mapped_tag in tags and tags[mapped_tag] != value:
+                raise ValueError(f"Read '{qname}' carries conflicting '{key}=' fields in its QNAME.")
+            tags[mapped_tag] = value
     missing = [key for key, tag in QNAME_TAGS.items() if not tags.get(tag)]
     if missing:
         raise ValueError(f"Read '{qname}' carries no {' or '.join(f'{key}=' for key in missing)} field in its QNAME.")

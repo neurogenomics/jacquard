@@ -7,10 +7,17 @@ type: how-to
 
 `conda activate jac` fails in a non-interactive shell (`CondaError: Run 'conda init' before 'conda
 activate'`), so `nextflow`, `nf-test`, `just`, `uv` and `nf-core` are all "not found" despite being
-installed. Prefix instead:
+installed. Prefix the portable environment `bin/` directory instead (created from `env/jac.yml` or
+`pixi.toml`):
 
 ```bash
-export PATH="/home/hiru/data/miniforge3/envs/jac/bin:$PATH"
+export PATH="${CONDA_PREFIX:-$MAMBA_ROOT_PREFIX/envs/jac}/bin:$PATH"
+```
+
+Alternatively, execute commands directly inside the reproducible Pixi workspace:
+
+```bash
+pixi run pytest -v lib/core/tests/ tests/python/
 ```
 
 `nf-core` lives in the uv venv, not `jac`: `source .venv/bin/activate` for it. `docker` is on the

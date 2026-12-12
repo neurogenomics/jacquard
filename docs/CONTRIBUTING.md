@@ -160,6 +160,9 @@ nf-core pipelines bump-version --nextflow . <min_nf_version>
 
 If you update images or graphics, follow the nf-core [style guidelines](https://nf-co.re/docs/community/brand/workflow-schematics).
 
-## Pipeline specific contribution guidelines
+## Pipeline-specific contribution guidelines
 
-<!-- TODO nf-core: Add any pipeline specific contribution guidelines here, such as coding styles, procedures, checklists etc. -->
+- **Environment reproducibility**: Use `env/jac.yml` (`mamba env create -f env/jac.yml`) or `pixi.toml` (`pixi install`) for the runtime toolchain, and `uv sync --group dev` (`just dev`) for Python packages. Never hardcode personal user paths or host mounts in configs, scripts, or documentation.
+- **carmack submodule and image pin lockstep**: `external/carmack` and every `ghcr.io/neurogenomics/carmack:sha-<7>` container tag in `modules/` must point to the same commit on `carmack`'s `main` branch (`just carmack-image`).
+- **Standalone comments**: Explain design choices in terms of chemistry, read structure, or measured tool behaviour rather than external tickets or conversations.
+- **Upstream QC & hygiene checks**: Run `pytest -v lib/core/tests/ tests/python/` and verify `nextflow_schema.json` plus cold-start path hygiene before opening a pull request against `dev`.

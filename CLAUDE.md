@@ -4,11 +4,14 @@ scMultiome pipeline, built on the nf-core template (tools 4.1.0).
 
 ## Environment
 
-The conda env `jac` carries the _runtime_ toolchain; the uv venv `.venv` carries _Python_.
+The conda/pixi env `jac` (defined in `env/jac.yml` and `pixi.toml`) carries the _runtime_ toolchain
+(`python >=3.12`, `openjdk >=21`, `nextflow >=25.10.4`, `nf-test`, `uv`, `just`, `rclone >=1.74.4`);
+the uv venv `.venv` carries _Python_ developer dependencies.
 
 ```bash
-conda activate jac   # python 3.14, openjdk 25, nextflow 26.04.6, uv, just
-just dev             # creates/refreshes .venv and drops you into it
+mamba env create -f env/jac.yml   # or: pixi install
+conda activate jac                # or: pixi shell
+just dev                          # creates/refreshes .venv and drops you into it
 ```
 
 Never install Python packages into `jac` — they belong in `pyproject.toml` and reach `.venv`
@@ -20,7 +23,7 @@ by hand.
 | Command                  | What it does                                                       |
 | ------------------------ | ------------------------------------------------------------------ |
 | `just dev`               | Create/refresh `.venv`, install deps + the editable `core` package |
-| `just test`              | Python unit tests (`lib/core/tests`)                               |
+| `just test`              | Python unit tests (`lib/core/tests`, `tests/python`)               |
 | `just lint` / `just fmt` | black + isort + ruff, check / write                                |
 | `just nf-lint`           | `nf-core pipelines lint`                                           |
 | `just nf-test`           | nf-test suite                                                      |

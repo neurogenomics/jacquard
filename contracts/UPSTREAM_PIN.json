@@ -1,0 +1,6 @@
+{
+    "upstream_repo": "neurogenomics/agentic-lab",
+    "bundle_version": "0.1.0",
+    "bundle_file": "contracts-and-hazards-v0.1.0.json",
+    "bundle_sha256": "sha256:1156a3d87e8d3ede699273c71eff5bdb2820d593d3a23a7f2ba0ef00b202bcfd"
+}

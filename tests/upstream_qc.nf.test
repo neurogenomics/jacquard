@@ -1,0 +1,40 @@
+nextflow_pipeline {
+
+    name "Test pipeline - upstream QC and DeliveryManifest"
+    script "../main.nf"
+    tag "pipeline"
+    tag "upstream_qc"
+
+    test("-profile test --run_upstream_qc") {
+
+        when {
+            params {
+                input           = Fixtures.absolutise("$baseDir", "$outputDir")
+                outdir          = "$outputDir"
+                run_upstream_qc = true
+            }
+        }
+
+        then {
+            def manifest = new groovy.json.JsonSlurper().parseText(path("$outputDir/upstream_qc/delivery_manifest.json").text)
+            def software_versions = path("$outputDir/pipeline_info/jacquard_software_mqc_versions.yml").text
+
+            assertAll(
+                { assert workflow.success },
+                { assert software_versions.contains("TIPSEQ_UPSTREAM_QC:\n") },
+                { assert manifest.schema_version == '0.1.0' },
+                { assert manifest.manifest_source == 'pipeline_emitted' },
+                { assert manifest.pipeline.truncation_stage == 'none' },
+                { assert manifest.pipeline.star_bam_status == 'not_requested_solo_bam_false' },
+                { assert manifest.pipeline.run_status == 'succeeded' },
+                { assert manifest.samplesheet.hash_status == 'computed' },
+                { assert manifest.samplesheet.content_hash.startsWith('sha256:') },
+                { assert manifest.artifacts.size() >= 4 },
+                { assert path("$outputDir/upstream_qc/QC_FLAGS.tsv").exists() },
+                { assert path("$outputDir/upstream_qc/SK609.TATAGCCT.molecule_histogram.tsv").exists() },
+                { assert path("$outputDir/upstream_qc/SK609.TATAGCCT.read_fate_ledger.tsv").exists() },
+                { assert path("$outputDir/upstream_qc/SK609.rrna_4bucket.tsv").exists() }
+            )
+        }
+    }
+}

@@ -100,3 +100,16 @@ def test_main_reports_the_unmatched_read_and_exits_non_zero(tmp_path, capsys):
 
     assert exit_code == 1
     assert READS[2] in capsys.readouterr().err
+
+
+def test_duplicate_read_id_in_trimmed_reads_is_an_error(tmp_path):
+    barcodes = write_fastq(tmp_path / "barcodes.fastq.gz", barcode_records([READS[0], READS[0]]))
+    reads = write_fastq(tmp_path / "r1.fastq.gz", cdna_records([READS[0], READS[0]]))
+
+    with pytest.raises(ValueError, match="appears more than once"):
+        resync_barcodes.resync(reads, barcodes, tmp_path / "out.fastq.gz")
+
+
+def test_bare_mate_suffix_without_read_id_is_rejected():
+    with pytest.raises(ValueError, match="names no read"):
+        resync_barcodes.read_id(b"@/1\n")

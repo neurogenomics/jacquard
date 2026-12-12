@@ -107,11 +107,12 @@ reports on; the two linear-dedup MultiQC sections are absent — see
 
 ### scRNA arm
 
-| Parameter             | Default    | Description                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| --------------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--solo_features`     | `GeneFull` | Features STARsolo counts UMIs against, space-separated — one or more of `Gene`, `GeneFull`, `GeneFull_ExonOverIntron`, `GeneFull_Ex50pAS`, `SJ`, `Velocyto`, one count matrix each. `GeneFull` counts intronic reads too, which are a large fraction of real signal in Tn5-derived multiome material. `Gene` is always counted alongside whatever is asked for.                                                              |
-| `--solo_multimappers` | `Unique`   | How STARsolo counts reads mapping to more than one gene, space-separated: one or more of `Unique`, `Uniform`, `PropUnique`, `EM`, `Rescue`. `Unique` counts only reads that map to one gene. Each other mode shares multimappers out between the genes they hit and adds a `UniqueAndMult-<mode>.mtx` beside the unique matrix. Nuclear RNA carries many intronic reads in repeats and paralogous loci, which `EM` recovers. |
-| `--solo_bam`          | `false`    | Also publish a coordinate-sorted, indexed BAM whose records carry `CB`/`UB` (corrected cell barcode and UMI), `CR`/`UR` (as read) and `GX`/`GN` (gene), for genotype demultiplexing and RNA velocity. STAR sorts it in-process, since that is the only way it writes the corrected tags, so it costs extra memory.                                                                                                           |
+| Parameter             | Default                            | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| --------------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--solo_features`     | `GeneFull GeneFull_ExonOverIntron` | Features STARsolo counts UMIs against, space-separated — one or more of `Gene`, `GeneFull`, `GeneFull_ExonOverIntron`, `GeneFull_Ex50pAS`, `SJ`, `Velocyto`, one count matrix each. Intronic reads are a large fraction of real signal in Tn5-derived multiome material, so exon-only `Gene` counting discards most of it, but plain `GeneFull` gives exons no priority over the gene bodies they sit in: a read exonic in a gene nested inside another same-strand gene becomes `MultiFeature` and is dropped. On 2M-read subsamples of S1_SK600, HBG1/HBG2/IFITM1 carried 652/647/474 UMIs under `Gene`, 17/23/0 under `GeneFull` and 648/434/474 under `GeneFull_ExonOverIntron`, whose total UMIs stayed within 1–2% of `GeneFull`'s (369,606 against 364,532). `GeneFull_ExonOverIntron` is the pre-mRNA matrix to use; `GeneFull` is counted beside it for comparability. `Gene` is always counted alongside whatever is asked for. |
+| `--solo_multimappers` | `Unique`                           | How STARsolo counts reads mapping to more than one gene, space-separated: one or more of `Unique`, `Uniform`, `PropUnique`, `EM`, `Rescue`. `Unique` counts only reads that map to one gene. Each other mode shares multimappers out between the genes they hit and adds a `UniqueAndMult-<mode>` matrix beside the unique one. Nuclear RNA carries many intronic reads in repeats and paralogous loci, which `EM` recovers.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `--solo_umi_dedup`    | `1MM_All Exact NoDedup`            | How STARsolo collapses UMIs into molecules, space-separated: one or more of `1MM_All`, `1MM_Directional_UMItools`, `1MM_Directional`, `1MM_CR`, `Exact`, `NoDedup`. Each type is counted into a `raw/umiDedup-<type>.mtx.gz` of its own; `filtered/`, `Summary.csv` and the cell filter come from the first type listed. `1MM_All`, STAR's default, merges UMIs within one mismatch chain-wise per cell and gene, which saturates once a gene holds more molecules under one barcode than an 8 base UMI can label — MALAT1 on 2M reads of a single-barcode (pseudobulk) S1_SK600 library gave 117 UMIs under `1MM_All` against 16,742 under `Exact`. Keep `1MM_All` first for split-pool libraries; read `Exact` or `NoDedup` for pseudobulk ones — see [scRNA arm](output.md#scrna-arm).                                                                                                                                                 |
+| `--solo_bam`          | `false`                            | Also publish a coordinate-sorted, indexed BAM whose records carry `CB`/`UB` (corrected cell barcode and UMI), `CR`/`UR` (as read) and `GX`/`GN` (gene), for genotype demultiplexing and RNA velocity. STAR sorts it in-process, since that is the only way it writes the corrected tags, so it costs extra memory.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 
 ### References
 
@@ -239,10 +240,54 @@ If `-profile` is not specified, the pipeline will run locally and expect all sof
   - A generic configuration profile to be used with [Charliecloud](https://charliecloud.io/)
 - `apptainer`
   - A generic configuration profile to be used with [Apptainer](https://apptainer.org/)
+- `imperial_cx3`
+  - Imperial College London CX3 (`pbspro` executor) with portable `$EPHEMERAL`/`$WORK` Apptainer cache, node-local `$TMPDIR` binding, transient HPC exit-code retries, and optional Seqera Platform monitoring (`$TOWER_ACCESS_TOKEN` / `$TOWER_WORKSPACE_ID`)
+- `imperial_hx2`
+  - Imperial College London HX2 (`slurm` executor) with `--gres=scratch:100g` worker-local scratch, `copy` stage-in/stage-out for non-mounted RDF-Active storage, portable `$EPHEMERAL`/`$WORK` Apptainer cache, and optional Seqera Platform monitoring
 - `wave`
   - A generic configuration profile to enable [Wave](https://seqera.io/wave/) containers. Use together with one of the above (requires Nextflow `24.03.0-edge` or later).
 - `conda`
   - A generic configuration profile to be used with [Conda](https://conda.io/docs/). Please only use Conda as a last resort i.e. when it's not possible to run the pipeline with Docker, Singularity, Podman, Shifter, Charliecloud, or Apptainer.
+
+## Imperial College London HPC, RDF-Active and Novogene quickstart
+
+### Reproducible `jac` runtime environment
+
+Create the portable toolchain (`python >=3.12`, `openjdk >=21`, `nextflow >=25.10.4`, `nf-test`, `uv`, `just`, `rclone >=1.74.4`) from [`env/jac.yml`](../env/jac.yml) or [`pixi.toml`](../pixi.toml):
+
+```bash
+mamba env create -f env/jac.yml && conda activate jac
+# or:
+pixi install && pixi shell
+```
+
+### Launching a Novogene delivery on CX3 or HX2
+
+Use [`scripts/launch_imperial_hpc.sh`](../scripts/launch_imperial_hpc.sh) to preflight and submit Novogene deliveries on CX3 or HX2. Before submitting any cluster task, the launcher:
+
+1. Enforces `sctip-<DDMMYYYY>-<name>` folder naming and verifies calendar-date validity.
+2. Verifies `MD5.txt` checksums across all raw FASTQ files.
+3. Auto-detects `carmack_custom_seq_1_0` vs `carmack_custom_seq_1_0_primd` from R1 primer offsets, verifies R1/R2 mate-ID synchronization, and screens R2 for Phred-independent NovaSeq dark-cycle poly-G reads and R1 empty constructs.
+4. Writes outputs under `<outdir-root>/<delivery>/jacquard_v<semver>/` and runs [`bin/tipseq_upstream_qc.py`](../bin/tipseq_upstream_qc.py) to emit `QC_FLAGS.tsv`, `<sample>.molecule_histogram.tsv`, 4-bucket rRNA attribution, branch-local read-fate ledgers, and a schema-valid `agentic-lab` `ExecutionReceipt`.
+
+```bash
+# Dry-run preflight check (validates naming, MD5s, chemistry, and resolved command):
+scripts/launch_imperial_hpc.sh \
+  --dry-run \
+  --cluster cx3 \
+  --delivery-dir "$EPHEMERAL/raw/sctip-30112026-SK728" \
+  --outdir-root "$EPHEMERAL/processed" \
+  --star-index "$WORK/references/GRCh38-2020-A/star" \
+  --bowtie2-index "$WORK/references/GRCh38-2020-A/bowtie2"
+```
+
+### 1 March 2027 RDF-Active non-mounted storage workflow
+
+RDF-Active (`smb://rdf-active.ic.ac.uk/research/...`) is not mounted directly on CX3 or HX2 compute nodes:
+
+- Stage raw deliveries onto cluster work/shared scratch before execution (`--rdf-in <remote:path>`) and copy verified outputs back (`--rdf-out <remote:path>`) using `rclone >= 1.74.4` (`rclone copy --checksum --links=false`) or Globus; never use `rclone mount` and never export `RCLONE_CONFIG_PASS` on shared login nodes.
+- `-profile imperial_hx2` sets `process.scratch = true`, `process.stageInMode = 'copy'`, `process.stageOutMode = 'copy'`, and `--gres=scratch:100g` so worker tasks never depend on cross-filesystem symlinks or the 1 GB unrequested HX2 local-scratch cap.
+- Export `TOWER_ACCESS_TOKEN` (and optional `TOWER_WORKSPACE_ID`) before launching to stream live run telemetry to Seqera Platform.
 
 ### `-resume`
 
