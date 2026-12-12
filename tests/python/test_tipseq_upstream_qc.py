@@ -62,17 +62,55 @@ def _make_primd_r1(insert: str, bc1: str = "AAAAAAAAAA", bc2: str = "CCCCCCCCCC"
 
 class TestFourBucketRrna:
     def test_standin_contigs_and_genes_detected(self):
-        for standin in ("FP671120.4", "FP236383.3", "MTRNR2L1", "MTRNR2L12", "AC105402.3"):
+        for standin in (
+            "FP671120.4",
+            "GRCh38_FP671120.4",
+            "FP236383.3",
+            "MTRNR2L1",
+            "MTRNR2L12",
+            "AC105402.3",
+            "Gm42418",
+            "mm10___Gm42418",
+            "AY036118",
+        ):
             assert uqc.is_standin_rrna_feature(standin) is True
         for non_standin in ("MALAT1", "EEF1A1", "HBG1", "HBG2", "IFITM1", "MT-CO3", "ACTB"):
             assert uqc.is_standin_rrna_feature(non_standin) is False
 
+    def test_full_length_28s_window_coverage_and_paired_mate_detection(self):
+        panel_by_id = {eid: seq for eid, _grp, seq in uqc.RRNA_PANEL_ENTRIES}
+        hs_28s = panel_by_id["hs_28S"]
+        mm_28s = panel_by_id["mm_28S"]
+        hs_16s = panel_by_id["hs_MT_RNR2_16S"]
+
+        # PR #64 v1 recognized only 113 / 4,971 65-bp windows of human 28S; full-panel 31-mer screen must recognize >95%
+        hs_windows = [hs_28s[idx : idx + 65] for idx in range(len(hs_28s) - 65 + 1)]
+        hs_hits = sum(1 for w in hs_windows if uqc.classify_rrna_sequence(w) == "nuclear_45s_5s")
+        assert len(hs_windows) >= 4971
+        assert hs_hits / len(hs_windows) > 0.95
+
+        mm_windows = [mm_28s[idx : idx + 65] for idx in range(len(mm_28s) - 65 + 1)]
+        mm_hits = sum(1 for w in mm_windows if uqc.classify_rrna_sequence(w) == "nuclear_45s_5s")
+        assert mm_hits / len(mm_windows) > 0.98
+
+        mt_windows = [hs_16s[idx : idx + 65] for idx in range(0, len(hs_16s) - 65 + 1, 5)]
+        assert sum(1 for w in mt_windows if uqc.classify_rrna_sequence(w) == "mt_rrna") / len(mt_windows) > 0.98
+
+        # Paired R1 (construct prefix with no rRNA insert) + R2 (internal 28S window missed by old 14 seeds)
+        r1_construct_only = _make_1_0_r1("CTGACTGACTGACTGACTGACTGACTGACTGA")
+        r2_internal_28s = hs_28s[2400:2490]
+        bucket, is_mapped = uqc.classify_rrna_record({"seq": r1_construct_only, "mate_seq": r2_internal_28s, "mapped": False})
+        assert bucket == "nuclear_45s_5s"
+        assert is_mapped is False
+
     def test_gtf_independent_4bucket_partition_on_raw_and_mapped(self, tmp_path: Path):
         # Mix of unannotated chrM 12S/16S, unmapped 45S multimapper sequence, 10x stand-in lncRNA,
         # mitochondrial protein-coding MT-CO3 (chrM:9207, must be non_rrna!), and exonic mRNA.
+        panel_by_id = {eid: seq for eid, _grp, seq in uqc.RRNA_PANEL_ENTRIES}
+        mt_16s_read = uqc._revcomp(panel_by_id["hs_MT_RNR2_16S"][300:360])
         records = [
             {"chrom": "chrM", "pos": 1000, "end": 1080, "mapped": True, "count": 250},  # MT-RNR1
-            {"seq": uqc._revcomp("AACTTAACTTGACCGCTCTGCTGGAAAGTGCACTTGGACG"), "mapped": False, "count": 50},  # unmapped 16S
+            {"seq": mt_16s_read, "mapped": False, "count": 50},  # unmapped 16S
             {"chrom": "GL000220.1", "pos": 5000, "mapped": True, "count": 180},  # rDNA contig 45S
             {"seq": "TACCTGGTTGATCCTGCCAGTAGCATATGCTTGTCTCAAAGATTAAGC", "mapped": False, "count": 120},  # unmapped 18S
             {"gene": "FP671120.4", "chrom": "chr21", "pos": 8200000, "mapped": True, "count": 220},  # stand-in
@@ -470,15 +508,123 @@ class TestExecutionReceiptAndCli:
         assert receipt["inputs"][0]["content_hash"].startswith("sha256:")
 
         assert (out_dir / "LIB1.TATAGCCT.read_fate_ledger.tsv").is_file()
-        assert (out_dir / "LIB1.molecule_histogram.tsv").is_file()
+        assert (out_dir / "LIB1.TATAGCCT.molecule_histogram.tsv").is_file()
+        assert (run_dir / "lineardedup" / "LIB1.TATAGCCT" / "LIB1.TATAGCCT.molecule_histogram.tsv").is_file()
         assert (out_dir / "LIB1.rrna_4bucket.tsv").is_file()
         assert (out_dir / "QC_FLAGS.tsv").is_file()
+
+        # Without a STAR BAM, mapped denominator must be honestly unmeasured (0), never forged from GeneFull matrix sums
+        with (out_dir / "LIB1.rrna_4bucket.tsv").open(encoding="utf-8") as fh:
+            rrna_rows = {r["denominator_kind"]: r for r in csv.DictReader(fh, delimiter="\t")}
+        assert int(rrna_rows["mapped"]["denominator_reads"]) == 0
+        assert rrna_rows["mapped"]["measurement_status"] == "unmeasured_no_star_bam"
+        assert int(rrna_rows["raw"]["denominator_reads"]) == 20
+        assert rrna_rows["raw"]["measurement_status"] == "measured_raw_fastq"
+
+        # Because only post-umitools BAM was provided (no pre-UMI bowtie2 BAM), QC_FLAGS must warn explicitly
+        with (out_dir / "QC_FLAGS.tsv").open(encoding="utf-8") as fh:
+            qc_flags = list(csv.DictReader(fh, delimiter="\t"))
+        assert any(f["sample"] == "LIB1" and f["metric"] == "post_umitools_histogram_fallback" for f in qc_flags)
 
         # Corrupting a succeeded receipt by removing approval must fail schema validation
         broken = dict(receipt)
         broken.pop("approval")
         with pytest.raises(jsonschema.ValidationError):
             uqc.validate_execution_receipt(broken, contracts_dir=contracts_dir)
+
+    def test_multitarget_pre_umi_histograms_star_rna_families_and_samplesheet_hazards(self, tmp_path: Path):
+        run_dir = tmp_path / "jacquard_multi"
+        out_dir = tmp_path / "upstream_qc_multi"
+        header = {"HD": {"VN": "1.6", "SO": "coordinate"}, "SQ": [{"SN": "chr1", "LN": 50_000}]}
+
+        # Pre-UMI bowtie2 BAMs for TWO targets on the same sample (`LIBM.TATAGCCT` & `LIBM.ATAGAGGC`)
+        # proving neither target index is stripped/overwritten and pre-UMI PCR multiplicities (r=3) are preserved!
+        for tgidx, cut_pos, copies in (("TATAGCCT", 1200, 3), ("ATAGAGGC", 3400, 2)):
+            bt_dir = run_dir / "bowtie2" / f"LIBM.{tgidx}"
+            bt_dir.mkdir(parents=True)
+            with pysam.AlignmentFile(str(bt_dir / f"LIBM.{tgidx}.bam"), "wb", header=header) as bw:
+                for rep in range(copies):
+                    seg = pysam.AlignedSegment()
+                    seg.query_name = f"pre_{tgidx}_{rep}"
+                    seg.flag = 0x1 | 0x2 | 0x40 | 0x20
+                    seg.reference_id = 0
+                    seg.reference_start = cut_pos
+                    seg.mapping_quality = 60
+                    seg.cigarstring = "40M"
+                    seg.next_reference_id = 0
+                    seg.next_reference_start = cut_pos + 150
+                    seg.template_length = 190
+                    seg.query_sequence = "A" * 40
+                    seg.query_qualities = pysam.qualitystring_to_array("I" * 40)
+                    seg.set_tag("CB", "CELL_MULTI_1", value_type="Z")
+                    bw.write(seg)
+
+        # Prepared STAR-input FASTQs (75% human 28S rRNA) + STAR BAM carrying (CB, GX, UB) PCR duplicates
+        panel_by_id = {eid: seq for eid, _grp, seq in uqc.RRNA_PANEL_ENTRIES}
+        hs_28s_frag = panel_by_id["hs_28S"][3100:3190]
+        coding_frag = "CTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGACTGA"
+        prep_dir = run_dir / "carmack" / "preparereads" / "LIBM" / "scrna"
+        prep_recs = [
+            (f"p{i}", hs_28s_frag if i < 30 else coding_frag, "F" * (len(hs_28s_frag) if i < 30 else len(coding_frag)))
+            for i in range(40)
+        ]
+        _write_fastq_gz(prep_dir / "LIBM.none.r1.fastq.gz", prep_recs)
+
+        solo_dir = run_dir / "star" / "LIBM.none" / "LIBM.none.Solo.out"
+        (solo_dir / "GeneFull" / "raw").mkdir(parents=True)
+        star_bam = run_dir / "star" / "LIBM.none" / "LIBM.none.Aligned.sortedByCoord.out.bam"
+        with pysam.AlignmentFile(str(star_bam), "wb", header=header) as sbw:
+            for rep in range(4):
+                seg = pysam.AlignedSegment()
+                seg.query_name = f"rna_dup_{rep}"
+                seg.flag = 0x0
+                seg.reference_id = 0
+                seg.reference_start = 5000
+                seg.mapping_quality = 255
+                seg.cigarstring = f"{len(coding_frag)}M"
+                seg.query_sequence = coding_frag
+                seg.query_qualities = pysam.qualitystring_to_array("I" * len(coding_frag))
+                seg.set_tag("CB", "CELL_RNA_1", value_type="Z")
+                seg.set_tag("GX", "ENSG00000111640", value_type="Z")
+                seg.set_tag("UB", "ACGTACGTACGT", value_type="Z")
+                sbw.write(seg)
+
+        # Samplesheet with SK736/SK738 index collision + negative control carrying CTCF antibody metadata
+        ss_hazard = tmp_path / "samplesheet_hazard.csv"
+        ss_hazard.write_text(
+            "sample,fastq_1,fastq_2,i5,i7,primary-antibody,condition\n"
+            "SK736_7,/nonexistent/a1.fq.gz,/nonexistent/a2.fq.gz,CM_LIB_i5_RNA_1,N701,CTCF,ctcf_rep1\n"
+            "SK736_15,/nonexistent/b1.fq.gz,/nonexistent/b2.fq.gz,CM_LIB_i5_RNA_1,N701,CTCF,negative_control\n",
+            encoding="utf-8",
+        )
+
+        res = uqc.run_upstream_qc(
+            run_dir=run_dir,
+            out_dir=out_dir,
+            run_id="sctip-12122026-MULTI",
+            samplesheet=ss_hazard,
+        )
+        assert (out_dir / "LIBM.TATAGCCT.molecule_histogram.tsv").is_file()
+        assert (out_dir / "LIBM.ATAGAGGC.molecule_histogram.tsv").is_file()
+        assert (out_dir / "LIBM.none.molecule_histogram.tsv").is_file()
+        assert uqc.load_library_histogram_tsv(out_dir / "LIBM.TATAGCCT.molecule_histogram.tsv") == {3: 1}
+        assert uqc.load_library_histogram_tsv(out_dir / "LIBM.ATAGAGGC.molecule_histogram.tsv") == {2: 1}
+        assert uqc.load_library_histogram_tsv(out_dir / "LIBM.none.molecule_histogram.tsv") == {4: 1}
+
+        with (out_dir / "LIBM.rrna_4bucket.tsv").open(encoding="utf-8") as fh:
+            rrna_rows = {r["denominator_kind"]: r for r in csv.DictReader(fh, delimiter="\t")}
+        assert int(rrna_rows["prepared_star_input"]["denominator_reads"]) == 40
+        assert float(rrna_rows["prepared_star_input"]["frac_nuclear_45s_5s"]) == pytest.approx(0.75)
+        assert int(rrna_rows["mapped"]["denominator_reads"]) == 4
+        assert float(rrna_rows["mapped"]["frac_non_rrna"]) == pytest.approx(1.0)
+
+        with Path(res["qc_flags_path"]).open(encoding="utf-8") as fh:
+            flags = list(csv.DictReader(fh, delimiter="\t"))
+        flag_pairs = {(f["sample"], f["metric"]) for f in flags}
+        assert ("SK736_7", "duplicate_dual_index_pair") in flag_pairs
+        assert ("SK736_15", "duplicate_dual_index_pair") in flag_pairs
+        assert ("SK736_15", "negative_control_carries_antibody") in flag_pairs
+        assert not any(f["metric"] == "post_umitools_histogram_fallback" for f in flags)
 
 
 # ---------------------------------------------------------------------------
@@ -535,7 +681,7 @@ class TestSchemaImperialHpcAndHygiene:
             re.compile(r"/Users/nathanskene\b", re.IGNORECASE),
             re.compile(r"TODO nf-core:"),
         )
-        skip_dirs = {".git", ".venv", ".nf-test", "work", "__pycache__", ".pytest_cache", "external"}
+        skip_dirs = {".git", ".venv", ".nf-test", "work", "__pycache__", ".pytest_cache", ".ruff_cache", "external"}
         this_file = Path(__file__).resolve()
 
         for path in REPO_ROOT.rglob("*"):

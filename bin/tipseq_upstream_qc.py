@@ -22,15 +22,19 @@ and `agentic-lab` governance contracts:
 from __future__ import annotations
 
 import argparse
+import base64
 import csv
 import datetime
 import gzip
 import hashlib
 import json
 import os
+import random
 import re
+import shutil
 import sys
-from collections import Counter
+import zlib
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -63,7 +67,11 @@ DEFAULT_STANDIN_PREFIXES: tuple[str, ...] = (
     "FP236383.",
     "MTRNR2L",
     "AC105402.3",
+    "Gm42418",
+    "AY036118",
 )
+
+_GENOME_PREFIX_RE = re.compile(r"^(?:GRCh38_|hg38_|mm10___|mm10_|GRCm38_|GRCm39_)", re.IGNORECASE)
 
 # Mitochondrial 12S/16S rRNA coordinate intervals (0-based half-open) on common human/mouse builds
 MT_RRNA_INTERVALS: dict[str, tuple[int, int]] = {
@@ -119,43 +127,75 @@ NUCLEAR_RDNA_GENE_PREFIXES: tuple[str, ...] = (
     "RN5S",
 )
 
-# Conserved human/mammalian rRNA 20-mer sequence signatures for GTF-independent raw FASTQ screening.
-# Both sense and antisense orientations are indexed at runtime.
-_MT_RRNA_SEEDS: tuple[str, ...] = (
-    # Human MT-RNR1 (12S) conserved stretches (chrM:648-1601)
-    "AAGGTTTGGTCCTAGCCTTT",
-    "CTATTAGCTCTTAGTAAGAT",
-    "ACACATGCAAGCATCCCCGT",
-    "GCCAGAGTACTACTAGCAAC",
-    "CAAACTGGGATTAGATACCC",
-    "GCTAAACCTAGCCCCAAACC",
-    # Human MT-RNR2 (16S) conserved stretches (chrM:1671-3229)
-    "GCTAAACCTAGCCCCAAACC",
-    "AACTTAACTTGACCGCTCTG",
-    "CTGGAAAGTGCACTTGGACG",
-    "AGACGAGAAGACCCTATGGA",
-    "GACCTCGATGTTGGATCAGG",
-    "TGTTGGATCAGGACATCCCG",
-)
-
-_NUCLEAR_45S_5S_SEEDS: tuple[str, ...] = (
-    # 18S rRNA conserved stretches (RNA18SN5 / GL000220.1)
-    "TACCTGGTTGATCCTGCCAG",
-    "GCTTGTCTCAAAGATTAAGC",
-    "CGCGGTAATTCCAGCTCCAA",
-    "GGAGAGGGAGCCTGAGAAAC",
-    "CCGTCAATTCCTTTAAGTTT",
-    "AAACTTAAAGGAATTGACGG",
-    # 5.8S & 28S rRNA conserved stretches (RNA5-8SN5 / RNA28SN5 / GL000220.1)
-    "CGACTCTTAGCGGTGGATCA",
-    "ACTCGGCTCGTGCGTCGATG",
-    "CGCGACCTCAGATCAGACGT",
-    "ACCTGGCGCTAAACCATTCG",
-    "GAAAGAACTTTGAAAAGAGA",
-    "GTGAACAGCAGTTGAACATG",
-    # 5S rRNA conserved stretches (RNA5S)
-    "GTCTACGGCCATACCACCCT",
-    "AACGCGCCCGATCTCGTCTG",
+# Full-length mature human + mouse nuclear (18S, 5.8S, 28S, 5S) and mitochondrial (12S, 16S) rRNA
+# NCBI RefSeq reference panel (`assets/rrna_mature_panel.fa.gz`, with embedded zlib+base64 fallback for
+# standalone Nextflow container `$PATH` staging):
+#   Human: NR_003286.4 (18S), NR_003285.3 (5.8S), NR_003287.4 (28S, 5070 nt), NR_023363.1 (5S),
+#          NC_012920.1:648-1601 (MT-RNR1 12S), NC_012920.1:1671-3229 (MT-RNR2 16S)
+#   Mouse: NR_003278.3 (18S), NR_003280.2 (5.8S), NR_003279.1 (28S, 4730 nt), NR_030686.1 (5S),
+#          NC_005089.1:70-1024 (mt-Rnr1 12S), NC_005089.1:1094-2675 (mt-Rnr2 16S)
+_EMBEDDED_RRNA_PANEL_ZLIB_B64 = (
+    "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"
+    "mtVyi3lQLeps/MCjJ2JWIEtxh5kpbijvfzLCVfQ="
 )
 
 PRIMER_D = "TTCCAGACCGACAAGTTAAGCC"
@@ -170,22 +210,78 @@ def _revcomp(seq: str) -> str:
     return seq.translate(_COMPLEMENT)[::-1]
 
 
-def _build_kmer_set(seeds: Sequence[str], k: int = 16) -> frozenset[str]:
-    kmers: set[str] = set()
-    for seed in seeds:
-        up = seed.upper()
-        rc = _revcomp(up)
-        for strand_seq in (up, rc):
-            if len(strand_seq) < k:
-                kmers.add(strand_seq)
-            else:
-                for idx in range(len(strand_seq) - k + 1):
-                    kmers.add(strand_seq[idx : idx + k])
-    return frozenset(kmers)
+def _is_low_complexity_kmer(kmer: str) -> bool:
+    """Drop homopolymer-dominated or low-dinucleotide-diversity k-mers (Hiru/Astra 05_rrna filter)."""
+    counts = Counter(kmer)
+    if max(counts.values()) > 0.6 * len(kmer):
+        return True
+    if any(base * 10 in kmer for base in "ACGT"):
+        return True
+    dinucs = {kmer[idx : idx + 2] for idx in range(len(kmer) - 1)}
+    return len(dinucs) <= 4
 
 
-MT_RRNA_KMERS_16: frozenset[str] = _build_kmer_set(_MT_RRNA_SEEDS, k=16)
-NUCLEAR_45S_5S_KMERS_16: frozenset[str] = _build_kmer_set(_NUCLEAR_45S_5S_SEEDS, k=16)
+def load_rrna_mature_panel(panel_path: Path | None = None) -> list[tuple[str, str, str]]:
+    """Load `(entry_id, bucket_group, sequence)` records from `assets/rrna_mature_panel.fa.gz` or embedded fallback."""
+    resolved = panel_path
+    if resolved is None:
+        candidate = Path(__file__).resolve().parents[1] / "assets" / "rrna_mature_panel.fa.gz"
+        if candidate.is_file():
+            resolved = candidate
+    if resolved is not None and resolved.is_file():
+        opener = gzip.open if str(resolved).endswith(".gz") else open
+        with opener(resolved, "rt", encoding="utf-8") as fh:
+            raw_text = fh.read()
+    else:
+        raw_text = zlib.decompress(base64.b64decode(_EMBEDDED_RRNA_PANEL_ZLIB_B64)).decode("utf-8")
+
+    entries: list[tuple[str, str, str]] = []
+    cur_id = ""
+    cur_group = ""
+    buf: list[str] = []
+    for raw_line in raw_text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith(">"):
+            if cur_id and buf:
+                entries.append((cur_id, cur_group, "".join(buf)))
+            parts = line[1:].split("|")
+            cur_id = parts[0]
+            cur_group = parts[2] if len(parts) >= 3 else ("mt_rrna" if "MT" in cur_id.upper() or "RNR" in cur_id.upper() else "nuclear_45s_5s")
+            buf = []
+        else:
+            buf.append(line.upper())
+    if cur_id and buf:
+        entries.append((cur_id, cur_group, "".join(buf)))
+    return entries
+
+
+def build_rrna_panel_kmer_tables(
+    k: int = 31,
+    panel_entries: Sequence[tuple[str, str, str]] | None = None,
+) -> tuple[frozenset[str], frozenset[str], frozenset[str]]:
+    """Build disjoint `(mt_rrna_kmers, nuclear_45s_5s_kmers, ambiguous_kmers)` across both strands."""
+    entries = list(panel_entries) if panel_entries is not None else load_rrna_mature_panel()
+    by_kmer: dict[str, set[str]] = defaultdict(set)
+    for _entry_id, group, seq in entries:
+        if len(seq) < k:
+            continue
+        for idx in range(len(seq) - k + 1):
+            sub = seq[idx : idx + k]
+            if "N" in sub or _is_low_complexity_kmer(sub):
+                continue
+            by_kmer[sub].add(group)
+            by_kmer[_revcomp(sub)].add(group)
+    mt_set = frozenset(km for km, groups in by_kmer.items() if groups == {"mt_rrna"})
+    nuc_set = frozenset(km for km, groups in by_kmer.items() if groups == {"nuclear_45s_5s"})
+    amb_set = frozenset(km for km, groups in by_kmer.items() if len(groups) > 1)
+    return mt_set, nuc_set, amb_set
+
+
+RRNA_PANEL_ENTRIES: tuple[tuple[str, str, str], ...] = tuple(load_rrna_mature_panel())
+MT_RRNA_KMERS_31, NUCLEAR_45S_5S_KMERS_31, AMBIGUOUS_RRNA_KMERS_31 = build_rrna_panel_kmer_tables(k=31, panel_entries=RRNA_PANEL_ENTRIES)
+MT_RRNA_KMERS_16, NUCLEAR_45S_5S_KMERS_16, _ = build_rrna_panel_kmer_tables(k=16, panel_entries=RRNA_PANEL_ENTRIES)
 
 
 # ---------------------------------------------------------------------------
@@ -311,32 +407,63 @@ class ReadFateConservationError(ValueError):
 # ---------------------------------------------------------------------------
 
 
+def _strip_genome_prefix(token: str) -> str:
+    return _GENOME_PREFIX_RE.sub("", token.strip())
+
+
 def is_standin_rrna_feature(
     feature_or_contig: str,
     standin_prefixes: Sequence[str] = DEFAULT_STANDIN_PREFIXES,
 ) -> bool:
-    """Return True if a gene symbol, feature ID, or contig name is a 10x GTF rRNA stand-in / NUMT locus."""
-    token = feature_or_contig.strip()
+    """Return True if a gene symbol, feature ID, or contig name is a 10x GTF rRNA stand-in / NUMT / mouse Gm42418 locus."""
+    token = _strip_genome_prefix(feature_or_contig)
     if not token:
         return False
     upper = token.upper()
     return any(upper == p.upper() or upper.startswith(p.upper()) for p in standin_prefixes)
 
 
-def classify_rrna_sequence(seq: str, k: int = 16) -> str:
-    """Classify a raw read sequence into (`mt_rrna`, `nuclear_45s_5s`, `non_rrna`) via conserved k-mers."""
-    up = seq.strip().upper()
-    if len(up) < k:
-        return "non_rrna"
+def _count_kmer_hits(seq: str, k: int, mt_table: frozenset[str], nuc_table: frozenset[str]) -> tuple[int, int]:
+    if len(seq) < k:
+        return 0, 0
     mt_hits = 0
     nuc_hits = 0
-    for idx in range(len(up) - k + 1):
-        kmer = up[idx : idx + k]
-        if kmer in MT_RRNA_KMERS_16:
+    for idx in range(len(seq) - k + 1):
+        sub = seq[idx : idx + k]
+        if sub in mt_table:
             mt_hits += 1
-        if kmer in NUCLEAR_45S_5S_KMERS_16:
+        elif sub in nuc_table:
             nuc_hits += 1
-    if mt_hits == 0 and nuc_hits == 0:
+    return mt_hits, nuc_hits
+
+
+def classify_rrna_sequence(
+    seq: str,
+    k: int = 31,
+    *,
+    min_hits: int = 3,
+    mate_seq: str | None = None,
+) -> str:
+    """Classify a read (or paired mates) into (`mt_rrna`, `nuclear_45s_5s`, `non_rrna`) via full-length mature rRNA 31-mers."""
+    s1 = seq.strip().upper()
+    s2 = mate_seq.strip().upper() if mate_seq else ""
+    max_len = max(len(s1), len(s2))
+    if max_len < 16:
+        return "non_rrna"
+
+    use_k = 31 if (k >= 31 and max_len >= 31) else 16
+    mt_table = MT_RRNA_KMERS_31 if use_k == 31 else MT_RRNA_KMERS_16
+    nuc_table = NUCLEAR_45S_5S_KMERS_31 if use_k == 31 else NUCLEAR_45S_5S_KMERS_16
+
+    mt_1, nuc_1 = _count_kmer_hits(s1, use_k, mt_table, nuc_table)
+    mt_2, nuc_2 = _count_kmer_hits(s2, use_k, mt_table, nuc_table) if s2 else (0, 0)
+    mt_hits = mt_1 + mt_2
+    nuc_hits = nuc_1 + nuc_2
+    total_hits = mt_hits + nuc_hits
+
+    eff_windows = max(0, len(s1) - use_k + 1) + (max(0, len(s2) - use_k + 1) if s2 else 0)
+    req_hits = min(min_hits, max(1, eff_windows))
+    if total_hits < req_hits:
         return "non_rrna"
     return "mt_rrna" if mt_hits >= nuc_hits else "nuclear_45s_5s"
 
@@ -350,52 +477,61 @@ def classify_rrna_record(
     Returns `(bucket, is_mapped)` where `bucket` is one of:
       - `mt_rrna`
       - `nuclear_45s_5s`
-      - `standin_contigs` (`FP671120.*`, `FP236383.*`, `MTRNR2L*`, `AC105402.3`)
+      - `standin_contigs` (`FP671120.*`, `FP236383.*`, `MTRNR2L*`, `AC105402.3`, `Gm42418`, `AY036118`)
       - `non_rrna`
     """
     if isinstance(record, str):
         return classify_rrna_sequence(record), False
 
     is_mapped = bool(record.get("mapped", bool(record.get("chrom") or record.get("gene") or record.get("feature"))))
-    gene = str(record.get("gene") or record.get("feature") or "").strip()
-    gene_id = str(record.get("gene_id") or "").strip()
-    chrom = str(record.get("chrom") or record.get("contig") or "").strip()
+    gene = _strip_genome_prefix(str(record.get("gene") or record.get("feature") or ""))
+    gene_id = _strip_genome_prefix(str(record.get("gene_id") or ""))
+    chrom_raw = str(record.get("chrom") or record.get("contig") or "").strip()
+    chrom_stripped = _strip_genome_prefix(chrom_raw)
     pos_raw = record.get("pos", record.get("start"))
     seq = str(record.get("seq") or record.get("sequence") or "").strip()
+    mate_seq = str(record.get("mate_seq") or record.get("seq2") or "").strip() or None
 
-    # 1. Explicit 10x GTF rRNA/NUMT stand-in features or contigs
-    for tok in (gene, gene_id, chrom):
+    # 1. Explicit 10x GTF rRNA/NUMT/Gm42418 stand-in features or contigs
+    for tok in (gene, gene_id, chrom_raw, chrom_stripped):
         if tok and is_standin_rrna_feature(tok, standin_prefixes=standin_prefixes):
             return "standin_contigs", is_mapped
 
-    # 2. Mitochondrial 12S/16S rRNA by gene token or unannotated chrM:648-3229 interval
+    # 2. Mitochondrial 12S/16S rRNA by gene token or unannotated chrM:648-3229 / mm10_chrM:70-2675 interval
     if gene.upper() in MT_RRNA_GENE_TOKENS or gene_id.split(".")[0].upper() in MT_RRNA_GENE_TOKENS:
         return "mt_rrna", is_mapped
-    if chrom in MT_RRNA_INTERVALS and pos_raw is not None:
-        iv_start, iv_end = MT_RRNA_INTERVALS[chrom]
+    iv_key = chrom_raw if chrom_raw in MT_RRNA_INTERVALS else (chrom_stripped if chrom_stripped in MT_RRNA_INTERVALS else None)
+    if iv_key is not None and pos_raw is not None:
+        iv_start, iv_end = MT_RRNA_INTERVALS[iv_key]
         pos = int(pos_raw)
         end = int(record.get("end", pos + max(len(seq), 1)))
         if pos < iv_end and end > iv_start:
             return "mt_rrna", is_mapped
 
     # 3. Nuclear 45S / 5S rDNA contigs (`GL000220.1`, `KI270733.1`, etc.) or rRNA gene prefixes
-    chrom_up = chrom.upper()
+    chrom_up = chrom_stripped.upper()
     gene_up = gene.upper()
     if chrom_up and any(chrom_up.startswith(pref) for pref in NUCLEAR_RDNA_CONTIG_PREFIXES):
         return "nuclear_45s_5s", is_mapped
     if gene_up and any(gene_up.startswith(pref) for pref in NUCLEAR_RDNA_GENE_PREFIXES):
         return "nuclear_45s_5s", is_mapped
 
-    # 4. GTF-independent sequence k-mer classification (catches unannotated multimappers & unmapped rRNA)
-    if seq:
-        seq_bucket = classify_rrna_sequence(seq)
+    # 4. GTF-independent full-length mature rRNA 31-mer lookup (catches unannotated multimappers & unmapped rRNA)
+    if seq or mate_seq:
+        seq_bucket = classify_rrna_sequence(seq, mate_seq=mate_seq)
         if seq_bucket != "non_rrna":
             return seq_bucket, is_mapped
 
     return "non_rrna", is_mapped
 
 
-def _finalize_bucket_denom(counts: Mapping[str, int], sample: str, denom_name: str) -> dict[str, Any]:
+def _finalize_bucket_denom(
+    counts: Mapping[str, int],
+    sample: str,
+    denom_name: str,
+    *,
+    status: str | None = None,
+) -> dict[str, Any]:
     norm_counts: dict[str, int] = {}
     for bucket in RRNA_BUCKETS:
         val = int(counts.get(bucket, 0))
@@ -408,11 +544,14 @@ def _finalize_bucket_denom(counts: Mapping[str, int], sample: str, denom_name: s
         if abs(sum(fractions.values()) - 1.0) > 1e-9:
             raise AssertionError("4-bucket rRNA fractions failed unit-sum conservation")
         total_rrna_frac = 1.0 - fractions["non_rrna"]
+        resolved_status = status or "measured"
     else:
         fractions = {b: 0.0 for b in RRNA_BUCKETS}
         total_rrna_frac = 0.0
+        resolved_status = status or "unmeasured"
     return {
         "denominator": total,
+        "status": resolved_status,
         "counts": norm_counts,
         "fractions": fractions,
         "total_rrna_frac": total_rrna_frac,
@@ -425,20 +564,27 @@ def compute_rrna_4bucket(
     sample: str = "sample",
     raw_counts: Mapping[str, int] | None = None,
     mapped_counts: Mapping[str, int] | None = None,
+    prepared_counts: Mapping[str, int] | None = None,
+    raw_status: str | None = None,
+    mapped_status: str | None = None,
+    prepared_status: str | None = None,
     standin_prefixes: Sequence[str] = DEFAULT_STANDIN_PREFIXES,
 ) -> dict[str, Any]:
-    """Compute GTF-independent 4-bucket rRNA attribution on BOTH `raw` and `mapped` denominators."""
-    if raw_counts is not None or mapped_counts is not None:
+    """Compute GTF-independent 4-bucket rRNA attribution on `raw`, `mapped`, and optional `prepared_star_input` denominators."""
+    if raw_counts is not None or mapped_counts is not None or prepared_counts is not None:
         if raw_counts is None or mapped_counts is None:
             raise ValueError("Both raw_counts and mapped_counts must be supplied when passing pre-tallied counts.")
-        unknown_keys = (set(raw_counts) | set(mapped_counts)) - set(RRNA_BUCKETS)
+        unknown_keys = (set(raw_counts) | set(mapped_counts) | set(prepared_counts or {})) - set(RRNA_BUCKETS)
         if unknown_keys:
             raise ValueError(f"Unrecognised rRNA bucket key(s): {sorted(unknown_keys)}")
-        raw_res = _finalize_bucket_denom(raw_counts, sample, "raw")
-        map_res = _finalize_bucket_denom(mapped_counts, sample, "mapped")
-        if map_res["denominator"] > raw_res["denominator"]:
+        raw_res = _finalize_bucket_denom(raw_counts, sample, "raw", status=raw_status)
+        map_res = _finalize_bucket_denom(mapped_counts, sample, "mapped", status=mapped_status)
+        if raw_res["denominator"] > 0 and map_res["denominator"] > raw_res["denominator"]:
             raise ValueError(f"Sample '{sample}': mapped denominator ({map_res['denominator']}) exceeds raw denominator ({raw_res['denominator']})")
-        return {"sample": sample, "raw": raw_res, "mapped": map_res}
+        out: dict[str, Any] = {"sample": sample, "raw": raw_res, "mapped": map_res}
+        if prepared_counts is not None:
+            out["prepared_star_input"] = _finalize_bucket_denom(prepared_counts, sample, "prepared_star_input", status=prepared_status)
+        return out
 
     raw_tally: Counter[str] = Counter()
     map_tally: Counter[str] = Counter()
@@ -453,8 +599,8 @@ def compute_rrna_4bucket(
 
     return {
         "sample": sample,
-        "raw": _finalize_bucket_denom(raw_tally, sample, "raw"),
-        "mapped": _finalize_bucket_denom(map_tally, sample, "mapped"),
+        "raw": _finalize_bucket_denom(raw_tally, sample, "raw", status=raw_status),
+        "mapped": _finalize_bucket_denom(map_tally, sample, "mapped", status=mapped_status),
     }
 
 
@@ -482,7 +628,7 @@ def compute_masked_exonic_sense_ratio(
 
 
 def write_rrna_4bucket_tsv(rrna_result: Mapping[str, Any], out_path: Path) -> Path:
-    """Write `<sample>.rrna_4bucket.tsv` with both `raw` and `mapped` denominator rows."""
+    """Write `<sample>.rrna_4bucket.tsv` with `raw`, optional `prepared_star_input`, and `mapped` denominator rows."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
     sample = str(rrna_result["sample"])
     header = [
@@ -498,14 +644,19 @@ def write_rrna_4bucket_tsv(rrna_result: Mapping[str, Any], out_path: Path) -> Pa
         "frac_standin_contigs",
         "frac_non_rrna",
         "total_rrna_frac",
+        "measurement_status",
     ]
+    denom_order = ["raw", "mapped"]
+    if "prepared_star_input" in rrna_result:
+        denom_order = ["raw", "prepared_star_input", "mapped"]
     with open(out_path, "w", encoding="utf-8", newline="") as fh:
         writer = csv.writer(fh, delimiter="\t")
         writer.writerow(header)
-        for kind in ("raw", "mapped"):
+        for kind in denom_order:
             block = rrna_result[kind]
             c = block["counts"]
             f = block["fractions"]
+            status = str(block.get("status", "measured" if int(block["denominator"]) > 0 else "unmeasured"))
             writer.writerow(
                 [
                     sample,
@@ -520,6 +671,7 @@ def write_rrna_4bucket_tsv(rrna_result: Mapping[str, Any], out_path: Path) -> Pa
                     f"{f['standin_contigs']:.6f}",
                     f"{f['non_rrna']:.6f}",
                     f"{float(block['total_rrna_frac']):.6f}",
+                    status,
                 ]
             )
     return out_path
@@ -819,13 +971,74 @@ def write_read_fate_ledger_tsv(ledger: ReadFateLedger | Mapping[str, Any], out_p
 
 
 def _extract_cb_from_record(read: Any, barcode_tag: str = "CB") -> str:
-    if read.has_tag(barcode_tag):
-        return str(read.get_tag(barcode_tag))
+    for tag in (barcode_tag, "CR"):
+        if read.has_tag(tag):
+            val = str(read.get_tag(tag)).strip()
+            if val and val != "-":
+                return val
     qname = read.query_name or ""
     for part in qname.split("|")[1:]:
         if part.startswith("CB="):
             return part[3:]
     raise ValueError(f"Alignment record '{qname}' carries neither a '{barcode_tag}' BAM tag nor 'CB=' in QNAME.")
+
+
+def _extract_umi_from_record(read: Any) -> str:
+    for tag in ("UB", "UR", "RX"):
+        if read.has_tag(tag):
+            val = str(read.get_tag(tag)).strip()
+            if val and val != "-":
+                return val
+    qname = read.query_name or ""
+    for part in qname.split("|")[1:]:
+        if part.startswith("UMI="):
+            return part[4:]
+    if "_" in qname:
+        tail = qname.rsplit("_", 1)[-1]
+        if 6 <= len(tail) <= 20 and set(tail.upper()).issubset({"A", "C", "G", "T", "N"}):
+            return tail.upper()
+    return ""
+
+
+def compute_star_rna_molecule_histogram_from_bam(
+    bam_path: Path,
+    *,
+    barcode_tag: str = "CB",
+) -> dict[str, Counter[int]]:
+    """Compute pre-dedup per-barcode RNA molecule multiplicity histogram `n_r` from a STARsolo BAM.
+
+    Molecules are keyed on `(CB, feature_or_locus, UMI)` over primary mapped records so cell-level
+    and library-level analytical rarefaction (`<sample>.none.molecule_histogram.tsv`) work without
+    re-running STAR or keeping multi-GB BAMs downstream.
+    """
+    if pysam is None:
+        raise RuntimeError("pysam is required to compute STAR RNA molecule histograms from BAM inputs.")
+    per_cb_molecules: dict[str, Counter[tuple[str, str]]] = {}
+    with pysam.AlignmentFile(str(bam_path), "rb") as bam:
+        for read in bam.fetch(until_eof=True):
+            if read.is_secondary or read.is_supplementary or read.is_unmapped:
+                continue
+            if read.is_paired and read.is_read1:
+                # In paired STARsolo runs, R2 carries the cDNA alignment; avoid double-counting mates.
+                continue
+            try:
+                cb = _extract_cb_from_record(read, barcode_tag=barcode_tag)
+            except ValueError:
+                continue
+            umi = _extract_umi_from_record(read)
+            if not umi:
+                continue
+            feature = ""
+            for ftag in ("GX", "GN"):
+                if read.has_tag(ftag):
+                    fval = str(read.get_tag(ftag)).strip()
+                    if fval and fval != "-":
+                        feature = fval
+                        break
+            if not feature:
+                feature = f"{read.reference_name}:{int(read.reference_start) // 100}"
+            per_cb_molecules.setdefault(cb, Counter())[(feature, umi)] += 1
+    return {cb: Counter(mol_counts.values()) for cb, mol_counts in per_cb_molecules.items()}
 
 
 def compute_molecule_histogram_from_bam(
@@ -993,11 +1206,36 @@ def _hamming_le(seq: str, motif: str, max_dist: int = 2) -> bool:
     return True
 
 
-def _iter_fastq(path: Path, max_reads: int = 10_000) -> Iterable[tuple[str, str, str]]:
+def _iter_fastq(
+    path: Path,
+    max_reads: int = 10_000,
+    *,
+    reservoir_sample: bool = False,
+    seed: int = 20261212,
+    max_scan_reads: int = 80_000,
+) -> Iterable[tuple[str, str, str]]:
     opener = gzip.open if str(path).endswith(".gz") else open
     with opener(path, "rt", encoding="utf-8", errors="replace") as fh:
-        n = 0
-        while n < max_reads:
+        if not reservoir_sample:
+            n = 0
+            while n < max_reads:
+                hdr = fh.readline()
+                if not hdr:
+                    break
+                seq = fh.readline().rstrip("\r\n").upper()
+                plus = fh.readline()
+                qual = fh.readline().rstrip("\r\n")
+                if not plus.startswith("+") or len(seq) != len(qual):
+                    raise ValueError(f"Malformed FASTQ record at read {n + 1} in {path}")
+                yield hdr.rstrip("\r\n"), seq, qual
+                n += 1
+            return
+
+        rng = random.Random(seed)
+        reservoir: list[tuple[str, str, str]] = []
+        scan_cap = max(max_reads, max_scan_reads)
+        seen = 0
+        while seen < scan_cap:
             hdr = fh.readline()
             if not hdr:
                 break
@@ -1005,9 +1243,62 @@ def _iter_fastq(path: Path, max_reads: int = 10_000) -> Iterable[tuple[str, str,
             plus = fh.readline()
             qual = fh.readline().rstrip("\r\n")
             if not plus.startswith("+") or len(seq) != len(qual):
-                raise ValueError(f"Malformed FASTQ record at read {n + 1} in {path}")
-            yield hdr.rstrip("\r\n"), seq, qual
-            n += 1
+                raise ValueError(f"Malformed FASTQ record at read {seen + 1} in {path}")
+            item = (hdr.rstrip("\r\n"), seq, qual)
+            if len(reservoir) < max_reads:
+                reservoir.append(item)
+            else:
+                j = rng.randint(0, seen)
+                if j < max_reads:
+                    reservoir[j] = item
+            seen += 1
+        yield from reservoir
+
+
+def _sample_paired_or_single_fastq_sequences(
+    fastq_1: Path,
+    fastq_2: Path | None = None,
+    *,
+    max_reads: int = 10_000,
+    seed: int = 20261212,
+    max_scan_reads: int = 80_000,
+) -> list[tuple[str, str | None]]:
+    """Deterministically reservoir-sample `(r1_seq, r2_seq)` pairs across up to `max_scan_reads` records."""
+    if fastq_2 is None or not fastq_2.is_file():
+        return [(seq, None) for _h, seq, _q in _iter_fastq(fastq_1, max_reads=max_reads, reservoir_sample=True, seed=seed, max_scan_reads=max_scan_reads)]
+
+    opener1 = gzip.open if str(fastq_1).endswith(".gz") else open
+    opener2 = gzip.open if str(fastq_2).endswith(".gz") else open
+    rng = random.Random(seed)
+    reservoir: list[tuple[str, str | None]] = []
+    scan_cap = max(max_reads, max_scan_reads)
+    seen = 0
+    with (
+        opener1(fastq_1, "rt", encoding="utf-8", errors="replace") as f1,
+        opener2(fastq_2, "rt", encoding="utf-8", errors="replace") as f2,
+    ):
+        while seen < scan_cap:
+            h1 = f1.readline()
+            h2 = f2.readline()
+            if not h1 or not h2:
+                break
+            s1 = f1.readline().rstrip("\r\n").upper()
+            p1 = f1.readline()
+            q1 = f1.readline().rstrip("\r\n")
+            s2 = f2.readline().rstrip("\r\n").upper()
+            p2 = f2.readline()
+            q2 = f2.readline().rstrip("\r\n")
+            if not p1.startswith("+") or len(s1) != len(q1) or not p2.startswith("+") or len(s2) != len(q2):
+                raise ValueError(f"Malformed paired FASTQ record at read {seen + 1} in {fastq_1} / {fastq_2}")
+            pair = (s1, s2)
+            if len(reservoir) < max_reads:
+                reservoir.append(pair)
+            else:
+                j = rng.randint(0, seen)
+                if j < max_reads:
+                    reservoir[j] = pair
+            seen += 1
+    return reservoir
 
 
 def is_polyg_dark_cycle_read(seq: str, min_g_frac: float = 0.80, min_g_run: int = 20) -> bool:
@@ -1123,11 +1414,63 @@ def parse_arm_gate_tsv(arm_gate_path: Path) -> dict[str, list[dict[str, Any]]]:
     return by_sample
 
 
+def audit_samplesheet_hazards(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, str]]:
+    """Audit samplesheet / LabStep metadata rows for index collisions and negative-control label contradictions.
+
+    Catches the primary-record hazards surfaced in `SK727` / `SK736` / `SK738`:
+      1. Duplicate `(i5, i7)` dual-index pairs within the same sequencing pool or lane (`duplicate_dual_index_pair`).
+      2. Samples or conditions named `negative` / `no_ab` / `no-antibody` that still list a target antibody
+         such as `CTCF` in `primary_antibody` / `primary-antibody` / `antibody` (`negative_control_carries_antibody`).
+    """
+    flags: list[dict[str, str]] = []
+    index_owners: dict[tuple[str, str, str], list[str]] = defaultdict(list)
+    neg_re = re.compile(r"(?:^|[_\s-])(neg|negative|no[_\s-]?ab|no[_\s-]?antibody|igg)(?:$|[_\s-])", re.IGNORECASE)
+    non_target_ab = {"", "none", "na", "n/a", "null", "-", "no_ab", "no-antibody", "no antibody", "negative", "control"}
+
+    for row in rows:
+        norm = {str(k).strip().lower().replace("-", "_"): str(v or "").strip() for k, v in row.items()}
+        sample = norm.get("sample") or norm.get("sample_id") or "unknown_sample"
+        cond = norm.get("condition") or norm.get("sample_title") or norm.get("description") or ""
+        pool = norm.get("pool") or norm.get("lane") or "default_pool"
+        i5 = norm.get("i5") or norm.get("i5_index") or norm.get("index2") or ""
+        i7 = norm.get("i7") or norm.get("i7_index") or norm.get("index") or norm.get("index1") or ""
+        if i5 and i7:
+            index_owners[(pool, i5, i7)].append(sample)
+
+        ab = norm.get("primary_antibody") or norm.get("antibody") or norm.get("target") or ""
+        if (neg_re.search(sample) or neg_re.search(cond)) and ab.lower() not in non_target_ab and not neg_re.search(ab):
+            flags.append(
+                {
+                    "sample": sample,
+                    "metric": "negative_control_carries_antibody",
+                    "value": ab,
+                    "threshold": "none",
+                    "rule": "negative control lists primary antibody",
+                }
+            )
+
+    for (_pool, i5, i7), owners in sorted(index_owners.items()):
+        uniq_owners = sorted(set(owners))
+        if len(uniq_owners) > 1:
+            for owner in uniq_owners:
+                flags.append(
+                    {
+                        "sample": owner,
+                        "metric": "duplicate_dual_index_pair",
+                        "value": f"{i5}+{i7}",
+                        "threshold": "unique_per_pool",
+                        "rule": f"shared with {','.join(o for o in uniq_owners if o != owner)}",
+                    }
+                )
+    return flags
+
+
 def evaluate_qc_flags(
     *,
     fastq_qc_by_sample: Mapping[str, Mapping[str, Any]] | None = None,
     arm_gate_by_sample: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
     rrna_by_sample: Mapping[str, Mapping[str, Any]] | None = None,
+    extra_flags: Sequence[Mapping[str, str]] | None = None,
     polyg_max: float = 0.25,
     empty_construct_max: float = 0.50,
     rrna_max: float = 0.50,
@@ -1135,9 +1478,10 @@ def evaluate_qc_flags(
     """Evaluate sample-level upstream QC alerts for `QC_FLAGS.tsv`.
 
     Catches NovaSeq dark-cycle poly-G R2 (`SK462`), empty constructs (`SK521_4`), 0-passing-arm
-    silent drops when `--fail_on_no_arms false`, and high GTF-independent rRNA load (`SK587`/`SK589`).
+    silent drops when `--fail_on_no_arms false`, high GTF-independent rRNA load (`SK587`/`SK589`/`SK728`),
+    post-`umitools` histogram fallbacks, and samplesheet index/control metadata contradictions.
     """
-    flags: list[dict[str, str]] = []
+    flags: list[dict[str, str]] = [dict(f) for f in (extra_flags or ())]
     all_samples = sorted(set(fastq_qc_by_sample or {}) | set(arm_gate_by_sample or {}) | set(rrna_by_sample or {}))
 
     for sample in all_samples:
@@ -1181,9 +1525,15 @@ def evaluate_qc_flags(
 
         if rrna_by_sample and sample in rrna_by_sample:
             r_entry = rrna_by_sample[sample]
-            raw_block = r_entry.get("raw") or {}
             map_block = r_entry.get("mapped") or {}
-            denom_block = map_block if int(map_block.get("denominator", 0)) > 0 else raw_block
+            prep_block = r_entry.get("prepared_star_input") or {}
+            raw_block = r_entry.get("raw") or {}
+            if int(map_block.get("denominator", 0)) > 0:
+                denom_block = map_block
+            elif int(prep_block.get("denominator", 0)) > 0:
+                denom_block = prep_block
+            else:
+                denom_block = raw_block
             rrna_frac = float(denom_block.get("total_rrna_frac", 0.0))
             if rrna_frac > rrna_max:
                 flags.append(
@@ -1425,6 +1775,41 @@ def _load_star_matrix_gene_sums(feature_raw_dir: Path) -> dict[str, float]:
     return sums
 
 
+def _tally_rrna_from_bam(bam_path: Path, max_reads: int = 50_000) -> Counter[str]:
+    """Tally primary mapped STAR alignments into the 4 rRNA buckets."""
+    if pysam is None:
+        return Counter()
+    tally: Counter[str] = Counter()
+    seen = 0
+    with pysam.AlignmentFile(str(bam_path), "rb") as bam:
+        for read in bam.fetch(until_eof=True):
+            if read.is_secondary or read.is_supplementary or read.is_unmapped:
+                continue
+            if read.is_paired and read.is_read1:
+                continue
+            gene = ""
+            for ftag in ("GN", "GX"):
+                if read.has_tag(ftag):
+                    val = str(read.get_tag(ftag)).strip()
+                    if val and val != "-":
+                        gene = val
+                        break
+            rec = {
+                "chrom": str(read.reference_name or ""),
+                "pos": int(read.reference_start),
+                "end": int(read.reference_end or (read.reference_start + 1)),
+                "gene": gene,
+                "seq": str(read.query_sequence or ""),
+                "mapped": True,
+            }
+            bucket, _ = classify_rrna_record(rec)
+            tally[bucket] += 1
+            seen += 1
+            if seen >= max_reads:
+                break
+    return tally
+
+
 def run_upstream_qc(
     *,
     run_dir: Path,
@@ -1442,22 +1827,27 @@ def run_upstream_qc(
     out_dir.mkdir(parents=True, exist_ok=True)
 
     fastq_qc_by_sample: dict[str, dict[str, Any]] = {}
+    raw_fastqs_by_sample: dict[str, tuple[Path, Path]] = {}
+    extra_flags: list[dict[str, str]] = []
     if samplesheet is not None and samplesheet.is_file():
-        seen_samples: set[str] = set()
         with open(samplesheet, encoding="utf-8") as fh:
-            for row in csv.DictReader(fh):
-                sample = row["sample"].strip()
-                if sample in seen_samples:
-                    continue
-                fq1, fq2 = Path(row["fastq_1"].strip()), Path(row["fastq_2"].strip())
-                if fq1.is_file() and fq2.is_file():
-                    fastq_qc_by_sample[sample] = inspect_fastq_construct_and_polyg(
-                        sample,
-                        fq1,
-                        fq2,
-                        max_reads=max_fastq_reads,
-                    )
-                    seen_samples.add(sample)
+            ss_rows = list(csv.DictReader(fh))
+        extra_flags.extend(audit_samplesheet_hazards(ss_rows))
+        seen_samples: set[str] = set()
+        for row in ss_rows:
+            sample = row["sample"].strip()
+            if sample in seen_samples:
+                continue
+            fq1, fq2 = Path(row["fastq_1"].strip()), Path(row["fastq_2"].strip())
+            if fq1.is_file() and fq2.is_file():
+                raw_fastqs_by_sample[sample] = (fq1, fq2)
+                fastq_qc_by_sample[sample] = inspect_fastq_construct_and_polyg(
+                    sample,
+                    fq1,
+                    fq2,
+                    max_reads=max_fastq_reads,
+                )
+                seen_samples.add(sample)
 
     arm_gate_path = run_dir / "pipeline_info" / "arm_gate.tsv"
     arm_gate_by_sample = parse_arm_gate_tsv(arm_gate_path) if arm_gate_path.is_file() else {}
@@ -1486,18 +1876,81 @@ def run_upstream_qc(
                 l_out = write_read_fate_ledger_tsv(ledger, out_dir / f"{arm_id}.read_fate_ledger.tsv")
                 ledgers_written.append(str(l_out))
 
-    # Pre-dedup molecule multiplicity histograms from `umitools/<sample>.<tgidx>/<sample>.<tgidx>.bam`
+    # Target-preserving (`<sample>.<tgidx>.molecule_histogram.tsv`) pre-UMI molecule multiplicity histograms.
+    # Priority order:
+    #   1. Existing `carmack linear-dedup` histogram in `lineardedup/<arm_id>/`
+    #   2. Pre-`umitools` alignment BAM in `bowtie2/<arm_id>/` or `samtools/<arm_id>/`
+    #   3. Post-`umitools` BAM in `umitools/<arm_id>/` ONLY as flagged fallback (`post_umitools_histogram_fallback`)
     histograms_written: list[str] = []
-    umitools_root = run_dir / "umitools"
-    if pysam is not None and umitools_root.is_dir():
-        for umi_bam in sorted(umitools_root.glob("*/*.bam")):
-            arm_id = umi_bam.parent.name
-            sample_name = arm_id.rsplit(".", 1)[0] if "." in arm_id else arm_id
-            hist = compute_molecule_histogram_from_bam(umi_bam, min_mapq=min_mapq)
-            h_out = write_molecule_histogram_tsv(hist, out_dir / f"{sample_name}.molecule_histogram.tsv")
-            histograms_written.append(str(h_out))
+    candidate_arms: set[str] = set()
+    for sub_name in ("lineardedup", "bowtie2", "samtools", "umitools"):
+        sub_root = run_dir / sub_name
+        if sub_root.is_dir():
+            for child in sorted(sub_root.iterdir()):
+                if child.is_dir():
+                    candidate_arms.add(child.name)
 
-    # GTF-independent 4-bucket rRNA attribution for scRNA arms
+    for arm_id in sorted(candidate_arms):
+        sample_name = arm_id.rsplit(".", 1)[0] if "." in arm_id else arm_id
+        h_target = out_dir / f"{arm_id}.molecule_histogram.tsv"
+        lin_dir = run_dir / "lineardedup" / arm_id
+        existing_lin_hist = next(
+            (
+                p
+                for p in (
+                    lin_dir / f"{arm_id}.molecule_histogram.tsv",
+                    lin_dir / f"{arm_id}_molecule_histogram.tsv",
+                )
+                if p.is_file()
+            ),
+            None,
+        )
+        pre_umi_bam = next(
+            (
+                p
+                for root_name in ("bowtie2", "samtools")
+                if (run_dir / root_name / arm_id).is_dir()
+                for p in sorted((run_dir / root_name / arm_id).glob("*.bam"))
+            ),
+            None,
+        )
+        post_umi_bam = next(
+            (p for p in sorted((run_dir / "umitools" / arm_id).glob("*.bam")))
+            if (run_dir / "umitools" / arm_id).is_dir()
+            else iter(()),
+            None,
+        )
+
+        wrote_hist = False
+        if existing_lin_hist is not None:
+            shutil.copyfile(existing_lin_hist, h_target)
+            wrote_hist = True
+        elif pysam is not None and pre_umi_bam is not None:
+            hist = compute_molecule_histogram_from_bam(pre_umi_bam, min_mapq=min_mapq)
+            write_molecule_histogram_tsv(hist, h_target)
+            wrote_hist = True
+        elif pysam is not None and post_umi_bam is not None:
+            hist = compute_molecule_histogram_from_bam(post_umi_bam, min_mapq=min_mapq)
+            write_molecule_histogram_tsv(hist, h_target)
+            wrote_hist = True
+            extra_flags.append(
+                {
+                    "sample": sample_name,
+                    "metric": "post_umitools_histogram_fallback",
+                    "value": arm_id,
+                    "threshold": "pre_umitools_bam",
+                    "rule": "post-umitools BAM lacks PCR duplicate multiplicities",
+                }
+            )
+
+        if wrote_hist:
+            histograms_written.append(str(h_target))
+            if lin_dir.is_dir():
+                mirror_path = lin_dir / f"{arm_id}.molecule_histogram.tsv"
+                if mirror_path.resolve() != h_target.resolve() and not mirror_path.is_file():
+                    shutil.copyfile(h_target, mirror_path)
+
+    # GTF-independent 4-bucket rRNA attribution + STAR RNA molecule family histograms for scRNA arms
     rrna_by_sample: dict[str, dict[str, Any]] = {}
     rrna_files_written: list[str] = []
     star_root = run_dir / "star"
@@ -1505,32 +1958,68 @@ def run_upstream_qc(
         for solo_dir in sorted(star_root.glob("*/*.Solo.out")):
             arm_id = solo_dir.parent.name
             sample_name = arm_id.removesuffix(".none")
-            prep_r1 = run_dir / "carmack" / "preparereads" / sample_name / "scrna" / f"{sample_name}.none.r1.fastq.gz"
+            prep_dir = run_dir / "carmack" / "preparereads" / sample_name / "scrna"
+            prep_r1 = prep_dir / f"{sample_name}.none.r1.fastq.gz"
+            prep_r2 = prep_dir / f"{sample_name}.none.r2.fastq.gz"
+            star_bams = sorted(solo_dir.parent.glob("*.bam"))
+
+            # Emit STAR RNA molecule family multiplicity histogram (`<sample>.none.molecule_histogram.tsv`) when BAM exists
+            if pysam is not None and star_bams:
+                rna_hist = compute_star_rna_molecule_histogram_from_bam(star_bams[0])
+                if rna_hist:
+                    rna_h_out = write_molecule_histogram_tsv(rna_hist, out_dir / f"{sample_name}.none.molecule_histogram.tsv")
+                    histograms_written.append(str(rna_h_out))
+
             gf_dir = solo_dir / "GeneFull_ExonOverIntron" / "raw"
             if not gf_dir.is_dir():
                 gf_dir = solo_dir / "GeneFull" / "raw"
             gene_sums = _load_star_matrix_gene_sums(gf_dir) if gf_dir.is_dir() else {}
+            standin_umis = round(sum(v for g, v in gene_sums.items() if is_standin_rrna_feature(g)))
+            non_standin_umis = round(sum(v for g, v in gene_sums.items() if not is_standin_rrna_feature(g)))
 
-            standin_mapped = round(sum(v for g, v in gene_sums.items() if is_standin_rrna_feature(g)))
-            non_standin_mapped = round(sum(v for g, v in gene_sums.items() if not is_standin_rrna_feature(g)))
+            raw_tally: Counter[str] = Counter()
+            raw_status = "unmeasured_no_raw_fastq"
+            if sample_name in raw_fastqs_by_sample:
+                rfq1, rfq2 = raw_fastqs_by_sample[sample_name]
+                for s1, s2 in _sample_paired_or_single_fastq_sequences(rfq1, rfq2, max_reads=max_fastq_reads):
+                    bucket, _ = classify_rrna_record({"seq": s1, "mate_seq": s2, "mapped": False})
+                    raw_tally[bucket] += 1
+                raw_status = "measured_raw_fastq"
 
+            prep_tally: Counter[str] | None = None
+            prep_status: str | None = None
             if prep_r1.is_file():
-                records: list[dict[str, Any]] = []
-                for _hdr, seq, _qual in _iter_fastq(prep_r1, max_reads=max_fastq_reads):
-                    records.append({"seq": seq, "mapped": True})
-                rrna_res = compute_rrna_4bucket(records, sample=sample_name)
-            else:
-                mapped_counts = {
-                    "mt_rrna": 0,
-                    "nuclear_45s_5s": 0,
-                    "standin_contigs": standin_mapped,
-                    "non_rrna": non_standin_mapped,
-                }
-                rrna_res = compute_rrna_4bucket(
-                    sample=sample_name,
-                    raw_counts=mapped_counts,
-                    mapped_counts=mapped_counts,
-                )
+                prep_tally = Counter()
+                for s1, s2 in _sample_paired_or_single_fastq_sequences(
+                    prep_r1,
+                    prep_r2 if prep_r2.is_file() else None,
+                    max_reads=max_fastq_reads,
+                ):
+                    bucket, _ = classify_rrna_record({"seq": s1, "mate_seq": s2, "mapped": False})
+                    prep_tally[bucket] += 1
+                prep_status = "measured_prepared_star_input"
+
+            mapped_tally: Counter[str] = Counter()
+            mapped_status = "unmeasured_no_star_bam"
+            if pysam is not None and star_bams:
+                mapped_tally = _tally_rrna_from_bam(star_bams[0], max_reads=max(max_fastq_reads * 5, 50_000))
+                if sum(mapped_tally.values()) > 0:
+                    mapped_status = "measured_star_bam"
+
+            rrna_res = compute_rrna_4bucket(
+                sample=sample_name,
+                raw_counts={b: int(raw_tally.get(b, 0)) for b in RRNA_BUCKETS},
+                mapped_counts={b: int(mapped_tally.get(b, 0)) for b in RRNA_BUCKETS},
+                prepared_counts={b: int(prep_tally.get(b, 0)) for b in RRNA_BUCKETS} if prep_tally is not None else None,
+                raw_status=raw_status,
+                mapped_status=mapped_status,
+                prepared_status=prep_status,
+            )
+            rrna_res["star_matrix_standin_summary"] = {
+                "standin_gene_umis": standin_umis,
+                "non_standin_gene_umis": non_standin_umis,
+                "standin_umi_share": (standin_umis / (standin_umis + non_standin_umis)) if (standin_umis + non_standin_umis) > 0 else 0.0,
+            }
             rrna_by_sample[sample_name] = rrna_res
             r_out = write_rrna_4bucket_tsv(rrna_res, out_dir / f"{sample_name}.rrna_4bucket.tsv")
             rrna_files_written.append(str(r_out))
@@ -1539,6 +2028,7 @@ def run_upstream_qc(
         fastq_qc_by_sample=fastq_qc_by_sample,
         arm_gate_by_sample=arm_gate_by_sample,
         rrna_by_sample=rrna_by_sample,
+        extra_flags=extra_flags,
     )
     qc_flags_path = write_qc_flags_tsv(flags, out_dir / "QC_FLAGS.tsv")
 
