@@ -69,6 +69,38 @@ was produced.
 '--length_required 25',
 ```
 
+## Contribution and review rules
+
+- **Scope and workflow**: Organise multi-concept work as one epic issue with one task sub-issue per
+  concept, and open one focused PR per sub-issue (`Closes #N`, targeting `dev`). Open an issue for
+  design-open changes or cross-repo ownership questions before writing code.
+- **nf-core and module conventions**: Follow `docs/CONTRIBUTING.md` when adding or changing modules
+  and subworkflows — include module-level `tests/main.nf.test`, accurate `meta.yml` (listing actual
+  authors), docs, MultiQC integration, and tool citations (`CITATIONS.md` and
+  `subworkflows/local/utils_nfcore_jacquard_pipeline/main.nf`). Institutional HPC profiles belong in
+  `nf-core/configs` via `custom_config_base`, not hard-coded in `nextflow.config`.
+- **Single source of truth**: Keep each convention in one home. Agent instructions and docs must not
+  contradict each other or the codebase; if a change intentionally departs from a convention, state
+  the departure in the issue and update the convention in the same PR.
+- **No bloat**: Keep only what the change needs — avoid monolithic multi-purpose scripts, duplicated
+  or vendored data/logic already owned elsewhere (such as chemistry primers owned by `carmack`),
+  unused dependencies, silent fallbacks for missing required libraries, and repeated doc sections.
+- **Deterministic behavioural tests**: Tests live in `lib/core/tests/` (Python) and module/pipeline
+  `nf-test` suites, and must assert real behaviour deterministically. Avoid wall-clock timing
+  assertions, config/workflow text-grep tests, circular tests against inputs sliced from a script's
+  own panel, and repo-wide hygiene scans with self-exemptions. Run `just lint`, `just test`, and
+  `just nf-lint` before opening a PR.
+- **Evidence matches code**: Claims and measurements in PR descriptions, comments, and docs must
+  match the committed code and verifiable outputs.
+- **No internal labels or unagreed coupling**: Keep internal tracking codes and agent labels out of
+  titles, code, and docs, and do not couple the pipeline to external governance contracts without an
+  agreed issue.
+- **No personal or site-specific details**: Never commit personal paths, usernames, HPC hostnames,
+  delivery folder names, or internal dates anywhere in the repository — including in test fixtures
+  or deny-lists.
+- **CI scope**: Keep workflow triggers and runner matrices aligned with existing CI unless a change
+  gives a specific reason to expand them.
+
 ## Branches
 
 `main` is the release branch, `dev` the integration branch, `TEMPLATE` the nf-core sync base.
