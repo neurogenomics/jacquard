@@ -239,19 +239,20 @@ def genomeExistsError() {
 //
 // Generate methods description for MultiQC
 //
+def toolWasExecuted(String tool, boolean enabled, executed_tools) {
+    return enabled && (executed_tools == null || tool in executed_tools)
+}
+
 def citedTools(executed_tools = null) {
     def run_arms = !params.stop_after
-    def ran = { String tool, boolean enabled ->
-        enabled && (executed_tools == null || tool in executed_tools)
-    }
     return [
-        fastqc  : ran('fastqc', true),
-        carmack : ran('carmack', true),
-        fastp   : ran('fastp', run_arms && !params.skip_trimming),
-        star    : ran('star', run_arms),
-        bowtie2 : ran('bowtie2', run_arms),
-        samtools: ran('samtools', run_arms),
-        umitools: ran('umitools', run_arms),
+        fastqc  : toolWasExecuted('fastqc', true, executed_tools),
+        carmack : toolWasExecuted('carmack', true, executed_tools),
+        fastp   : toolWasExecuted('fastp', run_arms && !params.skip_trimming, executed_tools),
+        star    : toolWasExecuted('star', run_arms, executed_tools),
+        bowtie2 : toolWasExecuted('bowtie2', run_arms, executed_tools),
+        samtools: toolWasExecuted('samtools', run_arms, executed_tools),
+        umitools: toolWasExecuted('umitools', run_arms, executed_tools),
         multiqc : true,
     ]
 }
