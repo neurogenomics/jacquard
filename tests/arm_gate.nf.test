@@ -77,7 +77,14 @@ nextflow_pipeline {
                 // Both arms still run to their product, which is the claim `--skip_trimming` makes.
                 { assert path("$outputDir/umitools/SK609.TATAGCCT/SK609.TATAGCCT.bam").exists() },
                 { assert path("$outputDir/star/SK609.none").exists() },
-                { assert !path("$outputDir/fastp").exists() }
+                { assert !path("$outputDir/fastp").exists() },
+                // Skipped trimming must not credit fastp in the MultiQC methods description.
+                { assert path("$outputDir/multiqc/multiqc_report.html").text.with { html ->
+                    !html.contains('fastp (Chen et al. 2018)') &&
+                    !html.contains('10.1093/bioinformatics/bty560') &&
+                    html.contains('STAR (Dobin et al. 2013)') &&
+                    html.contains('Bowtie 2 (Langmead & Salzberg 2012)')
+                } }
             )
         }
     }
