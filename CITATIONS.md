@@ -14,9 +14,9 @@
 
 > Andrews, S. (2010). FastQC: A Quality Control Tool for High Throughput Sequence Data [Online].
 
-- [carmack](https://github.com/neurogenomics/carmack)
+- [carmack](https://github.com/FrancisCrickInstitute/carmack)
 
-> Crick Institute Science Technology Platform. carmack: single-cell multiome read preparation.
+> Dash H, Hodgetts T, Cheshire C. carmack: single-cell multi-omic tools. Software, MIT licence. https://github.com/FrancisCrickInstitute/carmack. The pipeline runs the fork at https://github.com/neurogenomics/carmack.
 >
 > carmack's `linear-dedup` pass is the single-cell form of the duplicate correction in [nf-core/cutandrun](https://github.com/nf-core/cutandrun), which collapses reads sharing chromosome, strand and 5' insertion site for bulk assays; the single-cell form adds the cell barcode to that key, so two cells sharing an insertion site are never collapsed into one.
 
@@ -28,6 +28,10 @@
 
 > Dobin A, Davis CA, Schlesinger F, Drenkow J, Zaleski C, Jha S, Batut P, Chaisson M, Gingeras TR. STAR: ultrafast universal RNA-seq aligner. Bioinformatics. 2013 Jan 1;29(1):15-21. doi: 10.1093/bioinformatics/bts635. Epub 2012 Oct 25. PubMed PMID: 23104886; PubMed Central PMCID: PMC3530905.
 
+- [STARsolo](https://doi.org/10.1101/2021.05.05.442755)
+
+> Kaminow B, Yunusov D, Dobin A. STARsolo: accurate, fast and versatile mapping/quantification of single-cell and single-nucleus RNA-seq data. bioRxiv. 2021 May 5. doi: 10.1101/2021.05.05.442755.
+
 - [Bowtie 2](https://pubmed.ncbi.nlm.nih.gov/22388286/)
 
 > Langmead B, Salzberg SL. Fast gapped-read alignment with Bowtie 2. Nat Methods. 2012 Mar 4;9(4):357-9. doi: 10.1038/nmeth.1923. PubMed PMID: 22388286; PubMed Central PMCID: PMC3322381.
@@ -35,6 +39,12 @@
 - [SAMtools](https://pubmed.ncbi.nlm.nih.gov/19505943/)
 
 > Li H, Handsaker B, Wysoker A, Fennell T, Ruan J, Homer N, Marth G, Abecasis G, Durbin R; 1000 Genome Project Data Processing Subgroup. The Sequence Alignment/Map format and SAMtools. Bioinformatics. 2009 Aug 15;25(16):2078-9. doi: 10.1093/bioinformatics/btp352. Epub 2009 Jun 8. PubMed PMID: 19505943; PubMed Central PMCID: PMC2723002.
+
+- [pysam](https://github.com/pysam-developers/pysam), built on [HTSlib](https://pubmed.ncbi.nlm.nih.gov/33594436/)
+
+> pysam: a Python module for reading and manipulating SAM/BAM/VCF/BCF files. https://github.com/pysam-developers/pysam.
+>
+> Bonfield JK, Marshall J, Danecek P, Li H, Ohan V, Whitwham A, Keane T, Davies RM. HTSlib: C library for reading/writing high-throughput sequencing data. GigaScience. 2021 Feb 16;10(2):giab007. doi: 10.1093/gigascience/giab007. PubMed PMID: 33594436.
 
 - [UMI-tools](https://pubmed.ncbi.nlm.nih.gov/28100584/)
 

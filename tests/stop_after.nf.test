@@ -33,6 +33,19 @@ nextflow_pipeline {
                 // The earliest stop still has to leave a usable report: the raw pair's FastQC rows
                 // and barcode extraction's own section, and nothing from a stage that never ran.
                 { assert path("$outputDir/multiqc/multiqc_report.html").exists() },
+                // Early stop must not cite downstream tools that never executed.
+                { assert path("$outputDir/multiqc/multiqc_report.html").text.with { html ->
+                    html.contains('FastQC (Andrews 2010)') &&
+                    html.contains('carmack (Dash et al.)') &&
+                    html.contains('MultiQC (Ewels et al. 2016)') &&
+                    !html.contains('fastp (Chen et al. 2018)') &&
+                    !html.contains('STAR (Dobin et al. 2013)') &&
+                    !html.contains('STARsolo (Kaminow et al. 2021)') &&
+                    !html.contains('pysam with HTSlib (Bonfield et al. 2021)') &&
+                    !html.contains('Bowtie 2 (Langmead & Salzberg 2012)') &&
+                    !html.contains('SAMtools (Li et al. 2009)') &&
+                    !html.contains('UMI-tools (Smith et al. 2017)')
+                } },
                 { assert path("$outputDir/multiqc/multiqc_data/multiqc_fastqc.txt").readLines().collect { it.tokenize('\t').first() } == [ 'Sample', 'SK609_1', 'SK609_2' ] },
                 { assert path("$outputDir/multiqc/multiqc_data/multiqc_carmack_extraction_edit_distance_plot.txt").exists() },
                 { assert !path("$outputDir/multiqc/multiqc_data/multiqc_carmack_umi_anchor_run_plot.txt").exists() },
