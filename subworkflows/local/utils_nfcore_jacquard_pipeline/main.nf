@@ -250,6 +250,7 @@ def citedTools() {
         star    : run_arms,
         bowtie2 : run_arms,
         samtools: run_arms,
+        pysam   : run_arms,
         umitools: run_arms,
         multiqc : true,
     ]
@@ -263,8 +264,10 @@ def toolCitationText() {
             tools.carmack  ? "carmack (Dash et al.)," : "",
             tools.fastp    ? "fastp (Chen et al. 2018)," : "",
             tools.star     ? "STAR (Dobin et al. 2013)," : "",
+            tools.star     ? "STARsolo (Kaminow et al. 2021)," : "",
             tools.bowtie2  ? "Bowtie 2 (Langmead & Salzberg 2012)," : "",
             tools.samtools ? "SAMtools (Li et al. 2009)," : "",
+            tools.pysam    ? "pysam with HTSlib (Bonfield et al. 2021)," : "",
             tools.umitools ? "UMI-tools (Smith et al. 2017)," : "",
             tools.multiqc  ? "MultiQC (Ewels et al. 2016)." : "",
         ].findAll { item -> item }.join(' ').trim()
@@ -279,8 +282,10 @@ def toolBibliographyText() {
             tools.carmack  ? "<li>Dash H, Hodgetts T, Cheshire C. carmack: single-cell multi-omic tools. Software. URL: https://github.com/FrancisCrickInstitute/carmack; the pipeline runs the fork at https://github.com/neurogenomics/carmack</li>" : "",
             tools.fastp    ? "<li>Chen S, Zhou Y, Chen Y, Gu J. (2018) fastp: an ultra-fast all-in-one FASTQ preprocessor. Bioinformatics, 34(17), i884-i890. doi: 10.1093/bioinformatics/bty560</li>" : "",
             tools.star     ? "<li>Dobin A, Davis CA, Schlesinger F, Drenkow J, Zaleski C, Jha S, Batut P, Chaisson M, Gingeras TR. (2013) STAR: ultrafast universal RNA-seq aligner. Bioinformatics, 29(1), 15-21. doi: 10.1093/bioinformatics/bts635</li>" : "",
+            tools.star     ? "<li>Kaminow B, Yunusov D, Dobin A. (2021) STARsolo: accurate, fast and versatile mapping/quantification of single-cell and single-nucleus RNA-seq data. bioRxiv. doi: 10.1101/2021.05.05.442755</li>" : "",
             tools.bowtie2  ? "<li>Langmead B, Salzberg SL. (2012) Fast gapped-read alignment with Bowtie 2. Nat Methods, 9(4), 357-359. doi: 10.1038/nmeth.1923</li>" : "",
             tools.samtools ? "<li>Li H, Handsaker B, Wysoker A, Fennell T, Ruan J, Homer N, Marth G, Abecasis G, Durbin R; 1000 Genome Project Data Processing Subgroup. (2009) The Sequence Alignment/Map format and SAMtools. Bioinformatics, 25(16), 2078-2079. doi: 10.1093/bioinformatics/btp352</li>" : "",
+            tools.pysam    ? "<li>pysam: a Python module for reading and manipulating SAM/BAM/VCF/BCF files. URL: https://github.com/pysam-developers/pysam. Bonfield JK, Marshall J, Danecek P, Li H, Ohan V, Whitwham A, Keane T, Davies RM. (2021) HTSlib: C library for reading/writing high-throughput sequencing data. GigaScience, 10(2), giab007. doi: 10.1093/gigascience/giab007</li>" : "",
             tools.umitools ? "<li>Smith T, Heger A, Sudbery I. (2017) UMI-tools: modeling sequencing errors in Unique Molecular Identifiers to improve quantification accuracy. Genome Res, 27(3), 491-499. doi: 10.1101/gr.209601.116</li>" : "",
             tools.multiqc  ? "<li>Ewels, P., Magnusson, M., Lundin, S., & Käller, M. (2016). MultiQC: summarize analysis results for multiple tools and samples in a single report. Bioinformatics, 32(19), 3047–3048. doi: 10.1093/bioinformatics/btw354</li>" : "",
         ].findAll { item -> item }.join(' ').trim()
