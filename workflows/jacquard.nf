@@ -266,13 +266,7 @@ workflow JACQUARD {
     def ch_multiqc_custom_methods_description = multiqc_methods_description
         ? file(multiqc_methods_description, checkIfExists: true)
         : file("${projectDir}/assets/methods_description_template.yml", checkIfExists: true)
-    def ch_methods_description = ch_collated_versions.map { versions_yml ->
-        def executed_tools = versions_yml.readLines()
-            .findAll { line -> line ==~ /^\s+\S+:.*/ }
-            .collect { line -> line.trim().tokenize(':').first().toLowerCase() }
-            .toSet()
-        methodsDescriptionText(ch_multiqc_custom_methods_description, executed_tools)
-    }
+    def ch_methods_description = channel.value(methodsDescriptionText(ch_multiqc_custom_methods_description))
     ch_multiqc_files = ch_multiqc_files.mix(ch_methods_description.collectFile(name: 'methods_description_mqc.yaml', sort: true))
     MULTIQC(
         ch_multiqc_files.flatten().collect().map { files ->

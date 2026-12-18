@@ -239,26 +239,24 @@ def genomeExistsError() {
 //
 // Generate methods description for MultiQC
 //
-def toolWasExecuted(String tool, boolean enabled, executed_tools) {
-    return enabled && (executed_tools == null || tool in executed_tools)
-}
-
-def citedTools(executed_tools = null) {
+// A tool is cited when the parameters let it run, as the nf-core template does: the arm tools only
+// when the run goes past `--stop_after`, and fastp only when trimming is on.
+def citedTools() {
     def run_arms = !params.stop_after
     return [
-        fastqc  : toolWasExecuted('fastqc', true, executed_tools),
-        carmack : toolWasExecuted('carmack', true, executed_tools),
-        fastp   : toolWasExecuted('fastp', run_arms && !params.skip_trimming, executed_tools),
-        star    : toolWasExecuted('star', run_arms, executed_tools),
-        bowtie2 : toolWasExecuted('bowtie2', run_arms, executed_tools),
-        samtools: toolWasExecuted('samtools', run_arms, executed_tools),
-        umitools: toolWasExecuted('umitools', run_arms, executed_tools),
+        fastqc  : true,
+        carmack : true,
+        fastp   : run_arms && !params.skip_trimming,
+        star    : run_arms,
+        bowtie2 : run_arms,
+        samtools: run_arms,
+        umitools: run_arms,
         multiqc : true,
     ]
 }
 
-def toolCitationText(executed_tools = null) {
-    def tools = citedTools(executed_tools)
+def toolCitationText() {
+    def tools = citedTools()
     def citation_text = [
             "Tools used in the workflow included:",
             tools.fastqc   ? "FastQC (Andrews 2010)," : "",
@@ -274,8 +272,8 @@ def toolCitationText(executed_tools = null) {
     return citation_text
 }
 
-def toolBibliographyText(executed_tools = null) {
-    def tools = citedTools(executed_tools)
+def toolBibliographyText() {
+    def tools = citedTools()
     def reference_text = [
             tools.fastqc   ? "<li>Andrews S, (2010) FastQC, URL: https://www.bioinformatics.babraham.ac.uk/projects/fastqc/.</li>" : "",
             tools.carmack  ? "<li>Crick Institute Science Technology Platform. carmack: single-cell multiome read preparation. URL: https://github.com/neurogenomics/carmack</li>" : "",
@@ -290,7 +288,7 @@ def toolBibliographyText(executed_tools = null) {
     return reference_text
 }
 
-def methodsDescriptionText(mqc_methods_yaml, executed_tools = null) {
+def methodsDescriptionText(mqc_methods_yaml) {
     // Convert  to a named map so can be used as with familiar NXF ${workflow} variable syntax in the MultiQC YML file
     def meta = [:]
     meta.workflow = workflow.toMap()
@@ -311,8 +309,8 @@ def methodsDescriptionText(mqc_methods_yaml, executed_tools = null) {
     meta["nodoi_text"] = meta.manifest_map.doi ? "" : "<li>If available, make sure to update the text to include the Zenodo DOI of version of the pipeline used. </li>"
 
     // Tool references
-    meta["tool_citations"] = toolCitationText(executed_tools).replaceAll(", \\.", ".").replaceAll("\\. \\.", ".").replaceAll(", \\.", ".")
-    meta["tool_bibliography"] = toolBibliographyText(executed_tools)
+    meta["tool_citations"] = toolCitationText().replaceAll(", \\.", ".").replaceAll("\\. \\.", ".").replaceAll(", \\.", ".")
+    meta["tool_bibliography"] = toolBibliographyText()
 
 
     def methods_text = mqc_methods_yaml.text
