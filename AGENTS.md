@@ -5,6 +5,24 @@ scMultiome pipeline, built on the nf-core template (tools 4.1.0).
 These are the instructions for every coding agent working in this repository (`CLAUDE.md` only
 imports this file). Contributor guidance for humans is in `docs/CONTRIBUTING.md`.
 
+## Public, publication-bound repository
+
+This repository is public. The pipeline is being built for publication and for eventual inclusion
+in nf-core, so write everything (code, docs, commit messages, PR reviews and issue comments) for an
+external reader who was not part of the work.
+
+- **Concise, but complete where it matters.** Lead with the verdict or the change. Keep the details
+  that would change a decision: the measured number and what it measures, the data it was measured
+  on, the file and line, and the caveat (one library, projected, untested).
+- **Check claims before repeating them**, including figures quoted in PRs and issues. Mark a number
+  you could not reproduce as unverified rather than restating it.
+- **No private or site-specific details**: no personal paths or usernames, HPC site or host names,
+  internal sample or delivery identifiers, or links to private repositories. Name people only to
+  credit authorship.
+- **nf-core and citation readiness come first.** Prefer nf-core modules and conventions. Treat
+  anything that would block nf-core inclusion or a citable release (missing citations, unversioned
+  dependencies, undocumented outputs, non-public test data) as a blocker, not a nit.
+
 ## Environment
 
 The conda env `jac` carries the _runtime_ toolchain; the uv venv `.venv` carries _Python_.
