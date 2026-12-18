@@ -260,7 +260,7 @@ def toolCitationText() {
     def citation_text = [
             "Tools used in the workflow included:",
             tools.fastqc   ? "FastQC (Andrews 2010)," : "",
-            tools.carmack  ? "carmack (https://github.com/neurogenomics/carmack)," : "",
+            tools.carmack  ? "carmack (Dash et al.)," : "",
             tools.fastp    ? "fastp (Chen et al. 2018)," : "",
             tools.star     ? "STAR (Dobin et al. 2013)," : "",
             tools.bowtie2  ? "Bowtie 2 (Langmead & Salzberg 2012)," : "",
@@ -276,7 +276,7 @@ def toolBibliographyText() {
     def tools = citedTools()
     def reference_text = [
             tools.fastqc   ? "<li>Andrews S, (2010) FastQC, URL: https://www.bioinformatics.babraham.ac.uk/projects/fastqc/.</li>" : "",
-            tools.carmack  ? "<li>Crick Institute Science Technology Platform. carmack: single-cell multiome read preparation. URL: https://github.com/neurogenomics/carmack</li>" : "",
+            tools.carmack  ? "<li>Dash H, Hodgetts T, Cheshire C. carmack: single-cell multi-omic tools. Software. URL: https://github.com/FrancisCrickInstitute/carmack; the pipeline runs the fork at https://github.com/neurogenomics/carmack</li>" : "",
             tools.fastp    ? "<li>Chen S, Zhou Y, Chen Y, Gu J. (2018) fastp: an ultra-fast all-in-one FASTQ preprocessor. Bioinformatics, 34(17), i884-i890. doi: 10.1093/bioinformatics/bty560</li>" : "",
             tools.star     ? "<li>Dobin A, Davis CA, Schlesinger F, Drenkow J, Zaleski C, Jha S, Batut P, Chaisson M, Gingeras TR. (2013) STAR: ultrafast universal RNA-seq aligner. Bioinformatics, 29(1), 15-21. doi: 10.1093/bioinformatics/bts635</li>" : "",
             tools.bowtie2  ? "<li>Langmead B, Salzberg SL. (2012) Fast gapped-read alignment with Bowtie 2. Nat Methods, 9(4), 357-359. doi: 10.1038/nmeth.1923</li>" : "",

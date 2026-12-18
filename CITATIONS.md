@@ -14,9 +14,9 @@
 
 > Andrews, S. (2010). FastQC: A Quality Control Tool for High Throughput Sequence Data [Online].
 
-- [carmack](https://github.com/neurogenomics/carmack)
+- [carmack](https://github.com/FrancisCrickInstitute/carmack)
 
-> Crick Institute Science Technology Platform. carmack: single-cell multiome read preparation.
+> Dash H, Hodgetts T, Cheshire C. carmack: single-cell multi-omic tools. Software, MIT licence. https://github.com/FrancisCrickInstitute/carmack. The pipeline runs the fork at https://github.com/neurogenomics/carmack.
 >
 > carmack's `linear-dedup` pass is the single-cell form of the duplicate correction in [nf-core/cutandrun](https://github.com/nf-core/cutandrun), which collapses reads sharing chromosome, strand and 5' insertion site for bulk assays; the single-cell form adds the cell barcode to that key, so two cells sharing an insertion site are never collapsed into one.
 
