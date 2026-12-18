@@ -162,4 +162,4 @@ If you update images or graphics, follow the nf-core [style guidelines](https://
 
 ## Pipeline specific contribution guidelines
 
-See [CLAUDE.md](../CLAUDE.md) for pipeline conventions, branch policy, and local test and lint commands.
+See [AGENTS.md](../AGENTS.md) for pipeline conventions, branch policy, and local test and lint commands.
