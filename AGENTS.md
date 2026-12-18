@@ -8,20 +8,33 @@ imports this file). Contributor guidance for humans is in `docs/CONTRIBUTING.md`
 ## Public, publication-bound repository
 
 This repository is public. The pipeline is being built for publication and for eventual inclusion
-in nf-core, so write everything (code, docs, commit messages, PR reviews and issue comments) for an
-external reader who was not part of the work.
+in nf-core, so write everything (code, docs, commit messages, issues, pull requests, reviews and
+comments) for an external reader who was not part of the work and may cite it.
 
 - **Concise, but complete where it matters.** Lead with the verdict or the change. Keep the details
   that would change a decision: the measured number and what it measures, the data it was measured
   on, the file and line, and the caveat (one library, projected, untested).
 - **Check claims before repeating them**, including figures quoted in PRs and issues. Mark a number
-  you could not reproduce as unverified rather than restating it.
-- **No private or site-specific details**: no personal paths or usernames, HPC site or host names,
-  internal sample or delivery identifiers, or links to private repositories. Name people only to
-  credit authorship.
+  you could not reproduce as unverified rather than restating it. What docs, PR descriptions and
+  comments say the code does must match the committed code.
+- **No private or site-specific details** anywhere in the repository, test fixtures and deny-lists
+  included: no personal paths or usernames, HPC site or host names, internal sample or delivery
+  identifiers or dates, or links to private repositories. Name people only to credit authorship.
+- **No internal labels**: no internal tracking codes or agent names in titles, code or docs.
 - **nf-core and citation readiness come first.** Prefer nf-core modules and conventions. Treat
   anything that would block nf-core inclusion or a citable release (missing citations, unversioned
   dependencies, undocumented outputs, non-public test data) as a blocker, not a nit.
+
+## Code and tests
+
+- **No bloat.** No monolithic multi-purpose scripts, and no data or logic copied from where it is
+  owned: chemistry sequences belong to carmack, not to jacquard.
+- **No silent fallbacks.** A missing required input or library stops the run with a clear error
+  rather than being worked around.
+- **Deterministic behavioural tests.** Tests assert what the code does, and give the same result on
+  every run: no wall-clock timing assertions, no tests that grep config or workflow text, no
+  circular tests whose inputs were cut from the output they check, and no repository-wide hygiene
+  scans that exempt themselves.
 
 ## Environment
 
