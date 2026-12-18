@@ -162,4 +162,87 @@ If you update images or graphics, follow the nf-core [style guidelines](https://
 
 ## Pipeline specific contribution guidelines
 
-See [AGENTS.md](../AGENTS.md) for pipeline conventions, branch policy, and local test and lint commands.
+jacquard is public and bound for publication and nf-core, so these rules apply to every
+contributor, human or agent, and win where they differ from the general guidelines above.
+Environment and `just` recipes: [AGENTS.md](../AGENTS.md).
+
+A **blocker** stops a merge; a **release blocker** stops the Release PR.
+
+### 1. Issues and pull requests
+
+- Open an issue with the issue forms and agree the design before writing code. Check open and
+  closed issues and PRs first: link work already in flight, and reopen a settled decision only with
+  new evidence.
+- Branch from `dev` as `<issue#>-short-slug`. Only `dev`, `patch` and the release-please Release PR
+  may target `main`.
+- One concept per PR, linking its issue with `Closes #N`; no drive-by refactors. The description
+  says what changed, why, and how it was tested.
+- Merge with a merge commit, never squash or rebase, so every commit reaches release-please.
+
+### 2. Commits and versions
+
+- Subjects follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), with the
+  types in `release-please-config.json`. One concept per commit, even within one PR.
+- release-please owns the version: never edit `version.txt`, `manifest.version` or `CHANGELOG.md`
+  by hand, and never run `nf-core pipelines bump-version` for a release (`dev` keeps the released
+  number, with no `dev` suffix).
+- **Release blockers:** no `CITATION.cff` with current authors and version, no Zenodo DOI, or an
+  output change released under an existing version.
+
+### 3. carmack
+
+- carmack ([neurogenomics/carmack](https://github.com/neurogenomics/carmack)) is the
+  `external/carmack` submodule. Behaviour changes land there first; a jacquard PR moves the pin and
+  wires the change in.
+- The pipeline runs carmack's published image. A bump moves the gitlink and every
+  `ghcr.io/neurogenomics/carmack:sha-<7>` tag together, in one commit
+  ([procedure](../.claude/knowledge/carmack-image-pin.md)).
+
+### 4. Code, tests and docs
+
+- Customise an nf-core module through `conf/modules.config`; if that is not enough, edit the module
+  and record the edit with `nf-core modules patch`. Never leave an unrecorded edit in
+  `modules/nf-core/`.
+- **Blockers:** a tool missing from `CITATIONS.md`, an unpinned dependency or container, an
+  undocumented output, non-public test data.
+- A PR that adds, removes or reroutes a process also updates `docs/images/jacquard_metro.mmd` and
+  `.svg`.
+- Python dependencies live in `pyproject.toml`, never in the conda env; regenerate `uv.lock` with
+  `uv lock`, never by hand.
+- No monolithic multi-purpose scripts and no silent fallbacks: a missing required input stops the
+  run with a clear error. Don't copy data or logic from the project that owns it (chemistry
+  sequences belong to carmack).
+- Every behaviour change adds or updates a test, and every snapshot change is explained in the PR.
+  Tests are behavioural and deterministic: no wall-clock assertions, no grepping config or
+  workflow text, no fixtures cut from the output they check.
+- Run nf-test as `just nf-test [<path>]`, never bare `nf-test`: the recipe checks and pulls the
+  pinned carmack image and runs under Docker, as CI does.
+
+### 5. Comments
+
+A comment stands on its own: give the reason in terms of the chemistry, the data or the tool's
+behaviour, and quote the measurement that settled it. Never appeal to context the reader cannot
+see (a manual analysis, an earlier pipeline, a PR, issue, review or conversation). For example:
+
+```groovy
+// Bad  — the reader cannot check any of this
+'--length_required 25',  // the floor the manual scTIP analysis used
+
+// Good — the reason is in the comment
+// Below 25 bases a Tn5 insert no longer places uniquely often enough to be worth aligning, so a
+// pair trimmed past that floor is dropped rather than carried into bowtie2 as a multi-mapper.
+'--length_required 25',
+```
+
+### 6. Claims and public-repository hygiene
+
+- Check a claim before stating or repeating it. Measure speed and accuracy end to end on real data
+  against `dev`, state the data and hardware, and mark a number you could not reproduce as
+  unverified. Docs, PR descriptions and comments match the committed code.
+- Nothing private or site-specific anywhere, fixtures, deny-lists, agent files, issues and pasted
+  logs included: no personal paths or usernames, HPC site or host names, internal sample or
+  delivery identifiers, private repository links, internal tracking codes or agent names. Name
+  data by public accession or a generic description, never by an internal ID, and people only to
+  credit authorship.
+- You are responsible for everything you submit, however it was written: review and understand any
+  AI-generated code before opening a PR.

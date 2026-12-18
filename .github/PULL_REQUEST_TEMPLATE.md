@@ -1,25 +1,21 @@
 <!--
-# neurogenomics/jacquard pull request
-
-Many thanks for contributing to neurogenomics/jacquard!
-
-Please fill in the appropriate checklist below (delete whatever is not relevant).
-These are the most common things requested on pull requests (PRs).
-
-Remember that PRs should be made against the dev branch, unless you're preparing a pipeline release.
-
-Learn more about contributing: [CONTRIBUTING.md](https://github.com/neurogenomics/jacquard/tree/main/docs/CONTRIBUTING.md)
+Rules: [CONTRIBUTING.md](https://github.com/neurogenomics/jacquard/blob/dev/docs/CONTRIBUTING.md#pipeline-specific-contribution-guidelines).
+Delete items that do not apply. `Closes #N` does not close the issue on a merge into `dev`; the
+maintainer who merges closes it by hand.
 -->
+
+Closes #
+
+## What changed and why
+
+## How it was tested
+
+<!-- Commands and data. Explain every snapshot change. -->
 
 ## PR checklist
 
-- [ ] This comment contains a description of changes (with reason).
-- [ ] If you've fixed a bug or added code that should be tested, add tests!
-- [ ] If you've added a new tool - have you followed the pipeline conventions in the [contribution docs](https://github.com/neurogenomics/jacquard/tree/main/docs/CONTRIBUTING.md)
-- [ ] Make sure your code lints (`nf-core pipelines lint`).
-- [ ] Ensure the test suite passes (`nextflow run . -profile test,docker --outdir <OUTDIR>`).
-- [ ] Check for unexpected warnings in debug mode (`nextflow run . -profile debug,test,docker --outdir <OUTDIR>`).
-- [ ] Usage Documentation in `docs/usage.md` is updated.
-- [ ] Output Documentation in `docs/output.md` is updated.
-- [ ] `CHANGELOG.md` is updated.
-- [ ] `README.md` is updated (including new tool citations and authors/contributors).
+- [ ] One concept; atomic commits with Conventional Commit subjects (§2).
+- [ ] Tests added or updated; `just test` passes and CI is green (nf-core lint, nf-test) (§4).
+- [ ] Docs, `nextflow_schema.json`, `CITATIONS.md` and the metro diagram updated where affected (§4).
+- [ ] carmack pin and every `sha-<7>` tag moved together, if carmack changed (§3).
+- [ ] No private or site-specific details; claims checked (§6).
