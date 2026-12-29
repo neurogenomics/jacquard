@@ -5,6 +5,8 @@ on:
       - ".github/workflows/resync.yml"
       - "blood/**"
       - "bin/resync_barcodes.py"
+      - "modules/local/resyncbarcodes/main.nf"
+      - "tests/data/scrna_*.fastq.gz"
       - "lib/core/tests/test_resync_barcodes.py"
 
 permissions:
@@ -43,3 +45,11 @@ jobs:
             "$compiler" build --opt 3 -o "$RESYNC_TEST_BINARY"
           )
           python -m pytest -q lib/core/tests/test_resync_barcodes.py
+      - name: Set up Nextflow
+        uses: nf-core/setup-nextflow@893c28b667aedeba26e37f296d260ccc5bc4d914
+        with:
+          version: "25.10.4"
+      - name: Run the module with the local image
+        run: |
+          config=$(blood/build-docker.sh)
+          blood/test-nextflow.sh "$config"

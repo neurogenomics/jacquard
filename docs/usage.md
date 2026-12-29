@@ -324,3 +324,22 @@ python bin/resync_barcodes.py --native "$RESYNC_TEST_BINARY" \
 
 If the requested program, either decompressor, the join or compression fails, the command
 returns an error and leaves the destination untouched. Omit `--native` to use Python.
+
+### Enable the Blood join in a local Docker run
+
+On a Linux amd64 or arm64 Docker engine, run these commands from the repository root.
+The build downloads Blood 0.0.26, verifies its checksum and tests the resulting image
+against the public fixtures. It prints the path of a Nextflow config under `blood/target/`.
+
+```bash
+config=$(blood/build-docker.sh) && nextflow -c "$config" run . -profile test,docker --outdir results
+```
+
+Reuse the same `-c "$config"` with your Docker run to select the local image and
+`--native /usr/local/bin/resync` for `RESYNCBARCODES`. This replaces any custom
+`ext.args` on that process. All workers must have the image locally. The tag includes
+the image ID and the build does not publish the image. Rebuild after changing the
+Blood source or Dockerfile. Omit the config to restore the standard Python join.
+
+To test just the configured module, run `blood/test-nextflow.sh "$config"` with Nextflow
+and Python 3 available. The script leaves its small test run under `work/`.
