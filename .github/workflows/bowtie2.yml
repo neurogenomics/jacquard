@@ -1,0 +1,25 @@
+name: Bowtie2 Docker comparison
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/bowtie2.yml"
+      - "tools/bowtie2/**"
+      - "modules/nf-core/bowtie2/align/main.nf"
+      - "conf/modules.config"
+
+permissions:
+  contents: read
+
+jobs:
+  parity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: nf-core/setup-nextflow@893c28b667aedeba26e37f296d260ccc5bc4d914
+        with:
+          version: "25.10.4"
+      - name: Build and compare the pinned aligner
+        run: tools/bowtie2/build-docker.sh

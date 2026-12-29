@@ -343,3 +343,30 @@ Blood source or Dockerfile. Omit the config to restore the standard Python join.
 
 To test just the configured module, run `blood/test-nextflow.sh "$config"` with Nextflow
 and Python 3 available. The script leaves its small test run under `work/`.
+
+## Compare a local Bowtie2 build
+
+For Docker benchmarks, the optional builder uses the original [SIMD changes](https://github.com/BenLangmead/bowtie2/pull/588)
+at [a1a9401](https://github.com/BenLangmead/bowtie2/commit/a1a9401bfc955605feb7f36476fbe59bc6a80487).
+It builds both index widths with GCC 13.3 and keeps the module's SAMtools and index builder.
+It needs Git, Bash, Python 3, Nextflow, Docker with Linux amd64 support and network access for
+the source and images. Run it from a checkout of the pipeline.
+
+```bash
+config=$(tools/bowtie2/build-docker.sh) && test -s "$config"
+```
+
+The builder runs the unmodified alignment process on synthetic pairs in concatenated gzip files.
+It checks small and large indexes, input order, mapped positions, the filtered and unfiltered
+records and the alignment summary against the normal Docker module. A separate local-mode
+test checks a soft-clipped alignment. The script prints a config path only when the checks pass.
+The source, build products and test runs stay under `work/`.
+
+To compare the candidate with the standard image, add `-c "$config"` before `run` in the same
+Docker invocation. Use separate work and results directories for each run. The config selects
+only `BOWTIE2_ALIGN` and depends on the local image. Omit the config to restore the normal image.
+
+Check the BAM program header as well as the trace. The selected aligner should run from
+`/opt/align-a1a9401/`. A container may put its original conda tools first on the search path.
+The version string alone cannot identify a source revision. Check real inputs, downstream
+deduplication and total workflow time before selecting a build for production.
