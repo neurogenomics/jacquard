@@ -54,3 +54,5 @@ just dev             # creates/refreshes .venv and drops you into it
 The optional standalone Blood join lives in `blood/`. For changes to either implementation
 follow the build and parity test commands in `docs/usage.md` with `RESYNC_TEST_BINARY` set.
 The native job in `.github/workflows/resync.yml` pins the compiler and checks both paths.
+For the local Docker override run `config=$(blood/build-docker.sh)` followed by
+`blood/test-nextflow.sh "$config"`. Keep the image and generated config out of git.
