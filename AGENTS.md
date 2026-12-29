@@ -48,3 +48,9 @@ just dev             # creates/refreshes .venv and drops you into it
   module the branch adds; the grep in step 4 of `.claude/knowledge/carmack-image-pin.md` finds it.
 - `git add -p` is interactive and unavailable; to split one file's hunks across commits, stage a
   filtered patch with `git apply --cached`.
+
+## Barcode resynchronisation
+
+The optional standalone Blood join lives in `blood/`. For changes to either implementation
+follow the build and parity test commands in `docs/usage.md` with `RESYNC_TEST_BINARY` set.
+The native job in `.github/workflows/resync.yml` pins the compiler and checks both paths.

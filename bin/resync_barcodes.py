@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import subprocess
 import sys
+import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 from typing import BinaryIO
@@ -63,16 +65,40 @@ def resync(reads: Path, barcodes: Path, destination: Path) -> int:
     return written
 
 
+def resync_native(reads: Path, barcodes: Path, destination: Path, binary: Path) -> None:
+    """Run the streaming join with gzip pipes and publish only after all four processes succeed."""
+    with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
+        staged = Path(tmp) / "barcodes.gz"
+        with (
+            reads.open("rb") as r,
+            barcodes.open("rb") as b,
+            staged.open("wb") as out,
+            subprocess.Popen(["gzip", "-dc"], stdin=r, stdout=subprocess.PIPE) as left,
+            subprocess.Popen(["gzip", "-dc"], stdin=b, stdout=subprocess.PIPE) as right,
+            subprocess.Popen(["gzip", "-n", "-6", "-c"], stdin=subprocess.PIPE, stdout=out) as writer,
+        ):
+            fds = (left.stdout.fileno(), right.stdout.fileno())
+            subprocess.run([binary.resolve(), *(f"/dev/fd/{fd}" for fd in fds)], pass_fds=fds, stdout=writer.stdin, check=True)
+        for process in (left, right, writer):
+            if process.returncode:
+                raise ValueError(f"gzip failed with status {process.returncode} while resynchronising barcodes.")
+        staged.replace(destination)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reads", required=True, type=Path)
     parser.add_argument("--barcodes", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--native", type=Path, help="Path to the Blood resync executable (requires gzip and /dev/fd).")
     args = parser.parse_args(argv)
 
     try:
-        resync(args.reads, args.barcodes, args.output)
-    except ValueError as error:
+        if args.native is None:
+            resync(args.reads, args.barcodes, args.output)
+        else:
+            resync_native(args.reads, args.barcodes, args.output, args.native)
+    except (ValueError, OSError, subprocess.CalledProcessError) as error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 1
     return 0

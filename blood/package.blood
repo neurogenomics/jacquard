@@ -1,0 +1,5 @@
+Package {
+    name: "resync"
+    version: "0.1.0"
+    entry: "resync.main.main"
+}

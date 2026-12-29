@@ -6,6 +6,7 @@ PATH inside a bare python container, where `core` is not installed. It is loaded
 
 import gzip
 import importlib.util
+import os
 import re
 from pathlib import Path
 
@@ -100,3 +101,63 @@ def test_main_reports_the_unmatched_read_and_exits_non_zero(tmp_path, capsys):
 
     assert exit_code == 1
     assert READS[2] in capsys.readouterr().err
+
+
+@pytest.fixture
+def native():
+    path = os.environ.get("RESYNC_TEST_BINARY")
+    if not path:
+        pytest.skip("Set RESYNC_TEST_BINARY to test the optional Blood executable")
+    return Path(path).resolve()
+
+
+def test_unavailable_native_program_does_not_publish_output(tmp_path):
+    source = write_fastq(tmp_path / "reads.gz", cdna_records(READS))
+    output = tmp_path / "out.gz"
+    args = ["--reads", str(source), "--barcodes", str(source), "--output", str(output), "--native", str(tmp_path / "missing")]
+    assert resync_barcodes.main(args) == 1
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("retained", [[], [0], [1, 2], [0, 2], [0, 1, 2]])
+def test_native_copies_selected_records_byte_for_byte(tmp_path, native, retained):
+    records = [f"@{name}/2\tannotation\r\nAN\r\n+id\r\nI!\r\n".encode() for name in READS]
+    records[-1] = records[-1].rstrip(b"\r\n")
+    barcodes = tmp_path / "barcodes.gz"
+    barcodes.write_bytes(gzip.compress(b"".join(records)))
+    reads = write_fastq(tmp_path / "reads.gz", cdna_records([READS[i] for i in retained]))
+    output = tmp_path / "out.gz"
+    resync_barcodes.resync_native(reads, barcodes, output, native)
+    assert gzip.decompress(output.read_bytes()) == b"".join(records[i] for i in retained)
+
+
+def test_native_duplicates_and_long_records_crossing_buffer_boundaries(tmp_path, native):
+    records = [("same", "N" * 300000), ("drop", "AC"), ("same", "TC"), ("tail", "G")]
+    barcodes = write_fastq(tmp_path / "barcodes.gz", records)
+    reads = write_fastq(tmp_path / "reads.gz", cdna_records(["same", "same"]))
+    expected = write_fastq(tmp_path / "expected.gz", [records[0], records[2]])
+    output = tmp_path / "out.gz"
+    resync_barcodes.resync_native(reads, barcodes, output, native)
+    assert gzip.decompress(output.read_bytes()) == gzip.decompress(expected.read_bytes())
+
+
+@pytest.mark.parametrize("bad", [b"@other\nN\n+\nI\n", b"@id\nN\n+\n", b"@ \nN\n+\nI\n", b"\nN\n+\nI\n"])
+def test_native_failure_keeps_previous_output(tmp_path, native, bad):
+    reads = write_fastq(tmp_path / "reads.gz", cdna_records(["id"]))
+    barcodes = tmp_path / "barcodes.gz"
+    barcodes.write_bytes(gzip.compress(bad))
+    output = tmp_path / "out.gz"
+    output.write_bytes(b"previous")
+    args = ["--reads", str(reads), "--barcodes", str(barcodes), "--output", str(output), "--native", str(native)]
+    assert resync_barcodes.main(args) == 1
+    assert output.read_bytes() == b"previous"
+
+
+def test_native_checks_decompressor_exit_after_last_match(tmp_path, native):
+    reads = write_fastq(tmp_path / "reads.gz", cdna_records(READS))
+    barcodes = write_fastq(tmp_path / "barcodes.gz", barcode_records(READS))
+    barcodes.write_bytes(barcodes.read_bytes()[:-5])
+    output = tmp_path / "out.gz"
+    with pytest.raises(ValueError, match="gzip"):
+        resync_barcodes.resync_native(reads, barcodes, output, native)
+    assert not output.exists()

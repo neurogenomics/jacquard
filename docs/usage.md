@@ -299,3 +299,28 @@ We recommend adding the following line to your environment to limit this (typica
 ```bash
 NXF_OPTS='-Xms1g -Xmx4g'
 ```
+
+## Testing the optional native barcode join
+
+The standalone `bin/resync_barcodes.py` accepts `--native PATH` to run the forward-only
+read-name join in Blood. The standard workflow continues to use Python. Both paths preserve
+the selected barcode records in input order, including their original headers and qualities.
+The native path needs a POSIX host with `/dev/fd`, `gzip` and a trusted executable. It uses
+two decompression processes and one compressor alongside the join. Allow for these processes
+when sizing a job. Gzip headers and compression can differ. Compare decompressed records.
+
+Build from the repository root with Blood 0.0.26 and run the cross-checks in the development environment.
+
+```bash
+export RESYNC_TEST_BINARY="$PWD/blood/target/resync"
+mkdir -p blood/target
+(cd blood && blood check && blood lint && blood test && blood build --opt 3 -o "$RESYNC_TEST_BINARY")
+python -m pytest lib/core/tests/test_resync_barcodes.py
+python bin/resync_barcodes.py --native "$RESYNC_TEST_BINARY" \
+    --reads tests/data/scrna_trimmed_r1.fastq.gz \
+    --barcodes tests/data/scrna_barcodes.fastq.gz \
+    --output blood/target/matched.fastq.gz
+```
+
+If the requested program, either decompressor, the join or compression fails, the command
+returns an error and leaves the destination untouched. Omit `--native` to use Python.
