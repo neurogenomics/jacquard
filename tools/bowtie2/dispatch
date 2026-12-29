@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /opt/align-a1a9401/bowtie2 "$@"

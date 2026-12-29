@@ -56,3 +56,10 @@ follow the build and parity test commands in `docs/usage.md` with `RESYNC_TEST_B
 The native job in `.github/workflows/resync.yml` pins the compiler and checks both paths.
 For the local Docker override run `config=$(blood/build-docker.sh)` followed by
 `blood/test-nextflow.sh "$config"`. Keep the image and generated config out of git.
+
+## Bowtie2 Docker comparison
+
+Run `tools/bowtie2/build-docker.sh` to build and test the optional alignment image. The builder
+prints a local Nextflow config path on success. Keep the generated files under `work/` out of
+Git. Test both index widths and check the BAM program header before comparing alignment outputs.
+The module pin remains the production reference. See `docs/usage.md`.
