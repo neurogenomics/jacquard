@@ -23,11 +23,11 @@ CONTROL_REP2,AEG588A2_S2_L001_R1_001.fastq.gz,AEG588A2_S2_L001_R2_001.fastq.gz
 CONTROL_REP2,AEG588A2_S2_L002_R1_001.fastq.gz,AEG588A2_S2_L002_R2_001.fastq.gz
 ```
 
-| Column    | Description                                                                              |
-| --------- | ---------------------------------------------------------------------------------------- |
+| Column    | Description                                                                                                                             |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | `sample`  | Sample name. Repeat it for lanes of one library. Start with a letter or digit; use only letters, digits, dots, underscores and hyphens. |
-| `fastq_1` | Full path to the reads 1 FastQ. Must be gzipped, with extension `.fastq.gz` or `.fq.gz`. |
-| `fastq_2` | Full path to the reads 2 FastQ, with the same requirements.                              |
+| `fastq_1` | Full path to the reads 1 FastQ. Must be gzipped, with extension `.fastq.gz` or `.fq.gz`.                                                |
+| `fastq_2` | Full path to the reads 2 FastQ, with the same requirements.                                                                             |
 
 All three columns are **mandatory**. Single-end input is not supported: carmack reads the barcode, UMI and
 target index off R1 and carries the raw R2 through to `prepare-reads`, so a row with an empty `fastq_2` is
@@ -55,10 +55,10 @@ parameters specific to this pipeline are below.
 
 ### Read preparation
 
-| Parameter        | Default                  | Description                                                                                                                                                                                         |
-| ---------------- | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--chemistry`    | `carmack_custom_seq_1_0` | carmack chemistry describing the barcode, UMI and target-index layout of R1. One of `carmack_custom_seq_1_0`, `carmack_custom_seq_1_0_primd`. |
-| `--carmack_fast` | `false`                  | Pass `--fast` to `carmack extract-barcodes`, dropping its local-alignment fallback. Faster, at the cost of the barcodes only that stage recovers.                                                   |
+| Parameter        | Default                  | Description                                                                                                                                       |
+| ---------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--chemistry`    | `carmack_custom_seq_1_0` | carmack chemistry describing the barcode, UMI and target-index layout of R1. One of `carmack_custom_seq_1_0`, `carmack_custom_seq_1_0_primd`.     |
+| `--carmack_fast` | `false`                  | Pass `--fast` to `carmack extract-barcodes`, dropping its local-alignment fallback. Faster, at the cost of the barcodes only that stage recovers. |
 
 ### Arm gate
 
