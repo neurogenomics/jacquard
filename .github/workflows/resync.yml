@@ -1,0 +1,45 @@
+name: Native barcode resync
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/resync.yml"
+      - "blood/**"
+      - "bin/resync_barcodes.py"
+      - "lib/core/tests/test_resync_barcodes.py"
+
+permissions:
+  contents: read
+
+jobs:
+  parity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.12"
+      - name: Verify compiler and test the streaming join
+        env:
+          BLOOD_CC: clang
+        run: |
+          set -euo pipefail
+          python -m pip install pytest==9.1.1
+          archive=blood-0.0.26-linux-x86_64.tar.gz
+          curl --fail --location --retry 3 "https://github.com/anomalyco/blood/releases/download/v0.0.26/$archive" -o "$RUNNER_TEMP/$archive"
+          echo "48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6  $RUNNER_TEMP/$archive" | sha256sum --check
+          mkdir -m 700 "$RUNNER_TEMP/compiler" "$RUNNER_TEMP/db"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/compiler"
+          compiler=$(find "$RUNNER_TEMP/compiler" -type f -name blood -print -quit)
+          test -x "$compiler"
+          export BLOOD_HOME="$(dirname "$compiler")"
+          export BLOOD_DB="$RUNNER_TEMP/db"
+          export RESYNC_TEST_BINARY="$RUNNER_TEMP/resync"
+          (
+            cd blood
+            "$compiler" check
+            "$compiler" lint
+            "$compiler" test
+            "$compiler" build --opt 3 -o "$RESYNC_TEST_BINARY"
+          )
+          python -m pytest -q lib/core/tests/test_resync_barcodes.py

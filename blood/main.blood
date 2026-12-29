@@ -1,0 +1,144 @@
+namespace resync.main
+
+@derive(Copy)
+struct Record {
+    start: u64
+    end: u64
+    id_start: u64
+    id_end: u64
+}
+
+priv fn space(c: u8) -> bool {
+    c == 32u8 || (c >= 9u8 && c <= 13u8)
+}
+
+// The trimmer can change a mate suffix or comment without changing read identity.
+priv fn identify(data: [u8], start: u64, end: u64) -> Record fails { std.Malformed } {
+    if data[start] == '\n' { fail std.Malformed { at: start } }
+    let a = start + 1u64
+    while a < end && data[a] != '\n' && space(data[a]) { a += 1u64 }
+    let b = a
+    while b < end && !space(data[b]) { b += 1u64 }
+    if a == b { fail std.Malformed { at: start } }
+    if b >= a + 2u64 && data[b - 2u64] == '/' && (data[b - 1u64] == '1' || data[b - 1u64] == '2') {
+        b -= 2u64
+    }
+    Record { start: start, end: end, id_start: a, id_end: b }
+}
+
+priv fn same(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+struct Stream {
+    buf: std.bytes.Bytes
+    pos: u64
+}
+
+priv fn stream() -> Stream {
+    Stream { buf: std.bytes.Bytes.with_capacity(262144u64), pos: 0u64 }
+}
+
+// Only move an incomplete record when refilling. A long record may span many reads.
+priv fn next_record(fd: std.os.Fd, mut s: Stream) -> Record needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let at = s.pos
+    for line in 0..4u64 {
+        let begin = at
+        while true {
+            let n = s.buf.len()
+            let nl = std.bytes.find_byte(s.buf.view_of(), at, n, '\n')
+            if nl < n {
+                at = nl + 1u64
+                break
+            }
+            at = n - s.pos
+            begin -= s.pos
+            s.buf.consume(s.pos)
+            s.pos = 0u64
+            if std.sys.Fs.read_some(fd, mut s.buf)? == 0u64 {
+                if line == 0u64 && at == 0u64 {
+                    return Record { start: 0u64, end: 0u64, id_start: 0u64, id_end: 0u64 }
+                }
+                if line == 3u64 && at > begin { break }
+                fail std.Malformed { at: at }
+            }
+        }
+    }
+    let rec = identify(s.buf.view_of(), s.pos, at)?
+    s.pos = at
+    rec
+}
+
+priv fn join(read_path: str, barcode_path: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let reads = std.sys.Fs.open(read_path, std.sys.OpenHow.Read)?
+    defer std.sys.Fs.close_quiet(move reads)
+    let barcodes = std.sys.Fs.open(barcode_path, std.sys.OpenHow.Read)?
+    defer std.sys.Fs.close_quiet(move barcodes)
+    let r = stream()
+    let b = stream()
+    let out = std.bytes.Bytes.with_capacity(262144u64)
+    while true {
+        let wanted = next_record(reads, mut r)?
+        if wanted.end == 0u64 { break }
+        let id = r.buf.view_range(wanted.id_start, wanted.id_end)
+        while true {
+            let found = next_record(barcodes, mut b)?
+            if found.end == 0u64 {
+                std.sys.Stdio.write_err_bytes(b"Missing barcode for read ")?
+                std.sys.Stdio.write_err_bytes(id)?
+                std.sys.Stdio.write_err_bytes(b"\n")?
+                return 1u8
+            }
+            if same(id, b.buf.view_range(found.id_start, found.id_end)) {
+                out.push_bytes(b.buf.view_range(found.start, found.end))
+                if out.len() >= 131072u64 {
+                    std.sys.Stdio.write_out(out.view_of())?
+                    out.clear()
+                }
+                break
+            }
+        }
+    }
+    // Let the decompressor verify the gzip trailer even when trimming drops the tail.
+    while true {
+        b.buf.clear()
+        if std.sys.Fs.read_some(barcodes, mut b.buf)? == 0u64 { break }
+    }
+    std.sys.Stdio.write_out(out.view_of())?
+    0u8
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() != 2u64 { return 2u8 }
+        let rc = join(args[0], args[1]) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("FASTQ stream I/O failure")
+                return 1u8
+            }
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("Truncated FASTQ or empty read ID")
+                return 1u8
+            }
+        }
+        rc
+    }
+}
+
+test "mate suffix and comment are ignored" {
+    let data = b"@id/2 comment\n"
+    let r = identify(data, 0u64, data.len()) catch { std.Malformed { .. } => { assert false; return } }
+    assert same(data[r.id_start..r.id_end], b"id")
+}
+
+test "identifiers with different lengths cannot match" (seed: u64, mut t: std.Tape) {
+    let data = b"read/3"
+    let n = t.pick(data.len())
+    assert !same(data[..n], data)
+    assert same(data[..n], data[..n])
+}

@@ -75,3 +75,7 @@
 - [Singularity](https://pubmed.ncbi.nlm.nih.gov/28494014/)
 
   > Kurtzer GM, Sochat V, Bauer MW. Singularity: Scientific containers for mobility of compute. PLoS One. 2017 May 11;12(5):e0177459. doi: 10.1371/journal.pone.0177459. eCollection 2017. PubMed PMID: 28494014; PubMed Central PMCID: PMC5426675.
+
+## Optional development tools
+
+- [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26) compiles the optional streaming read-name join.
