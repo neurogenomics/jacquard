@@ -48,3 +48,21 @@ jobs:
           config=$(tools/carmack/compare-docker.sh "$(cat work/runtime.id)" "$PLATFORM")
           test -s "$config"
           tools/carmack/test-refusals.sh "$config"
+      - name: Check native and Docker receipt validation
+        run: python3 -m unittest discover -s tools/carmack
+      - name: Compare the same local build under Apptainer
+        if: matrix.platform == 'linux/amd64'
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o work/apptainer.deb https://github.com/apptainer/apptainer/releases/download/v1.6.1/apptainer_1.6.1_amd64.deb
+          echo "e1354c1906e464874c569f1403d9cca52d9e829abd10238344910a4b493e3586  work/apptainer.deb" | sha256sum -c -
+          sudo apt-get update
+          sudo apt-get install -y ./work/apptainer.deb
+          test "$(apptainer version)" = 1.6.1
+          docker save -o work/runtime.tar "$(cat work/runtime.id)"
+          image="$PWD/work/runtime.sif"
+          apptainer build --disable-cache "$image" "docker-archive:$PWD/work/runtime.tar"
+          sha=$(sha256sum "$image" | cut -d' ' -f1)
+          config=$(python3 tools/carmack/compare_apptainer.py "$image" "$sha")
+          test -s "$config"
+          test -s "$(dirname "$config")"/jacquard-carmack-sif-*.json

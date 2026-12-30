@@ -513,3 +513,49 @@ lowercase hexadecimal SHA-256 of the UTF-8 values of `trace_sha256`, `task_id` a
 that order, separated by single tab characters with no trailing newline. Join to the exact
 trace and unique completed task before counting usage. These checks assume trusted, intact
 local work directories. They do not authenticate edited files or verify a production deployment.
+
+### Compare a local Carmack SIF
+
+On Linux amd64 with Apptainer 1.6.1, user bind mounts and Nextflow, use a trusted SIF
+converted from the Linux amd64 build above. Keep the SIF, checkout and work directory
+on storage visible to every worker under the same absolute paths. Use the same path
+character restrictions as for Docker. Run the comparison on a compute node with two
+CPUs available to Nextflow. For example, on the build machine:
+
+```bash
+docker save -o "$build/runtime.tar" "$(cat "$build/image.id")"
+apptainer build --disable-cache "$build/runtime.sif" "docker-archive:$build/runtime.tar"
+sha256sum "$build/runtime.sif"
+```
+
+Keep that build digest separately. On the execution host use the absolute SIF path and
+the expected 64 lowercase hexadecimal digits from that trusted build receipt. Do not
+derive trust from a newly received file. Each conversion can produce different bytes.
+
+```bash
+config=$(python3 tools/carmack/compare_apptainer.py "$image" "$sha")
+```
+
+The command validates the installed sources, lookup tables, version, native routes and
+executable. It compares the four modules with the Python control on the public fixture
+using the output rules above. Each task checks the SIF and guard digests before launch.
+The comparison publishes the config path only after four execution receipts and 32
+matching products. The checksum pass reads the entire SIF on each task and adds I/O.
+Keep the generated directory intact. This checks a trusted build for a developer
+comparison. A checksum does not authenticate its publisher.
+
+For another comparison, add `-c "$config"` before `run` and use `-profile apptainer`.
+The overlay replaces the container, container options and before-script for those four
+steps only. Check compatibility with existing profiles and omit the overlay to roll back.
+Use a fresh work directory, preserve the trace fields listed above and export before
+cleaning the work directory.
+
+```bash
+python3 tools/carmack/compare_apptainer.py "$image" "$sha" --export "$trace" "$config" "$work_root"
+```
+
+The separate `jacquard-carmack-sif-<trace SHA-256>.json` contains the SIF digest, revision,
+trace digest and completed task receipts. Keep it with the original trace. It is separate
+from Docker receipts and excludes cached tasks. Missing markers, unsupported launchers,
+changed guards and existing receipts stop export. Keep the inputs, work files and trace
+private.

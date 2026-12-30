@@ -31,14 +31,15 @@ workflow {
     CARMACK_PREPAREREADS(CARMACK_ASSIGNTARGETS.out.reads.map { meta, idx -> tuple(meta, idx, second) }, chemistry)
 }
 """
+TRACE = """process.cpus=2
+trace.raw=false
+trace.fields='task_id,hash,name,status,container,exit,submit,start,complete,duration,realtime,%cpu,cpus,peak_rss,workdir'
+"""
 COMMON = """
 docker.enabled=true
 docker.registry='quay.io'
 docker.runOptions='--network none -e MPLBACKEND=Agg -e OPENBLAS_NUM_THREADS=1 -e PYTHONHASHSEED=0'
-process.cpus=2
-trace.raw=false
-trace.fields='task_id,hash,name,status,container,exit,submit,start,complete,duration,realtime,%cpu,cpus,peak_rss,workdir'
-"""
+""" + TRACE
 
 
 def digest(path):
@@ -79,6 +80,17 @@ def collect(trace, tag, native):
 
 
 def compare(root, tag, platform):
+    def settings(mode):
+        extra = "includeConfig 'check.config'\n"
+        if mode == "python":
+            disabled = " ".join(f"-e CARMACK_NATIVE_{name}=0" for name in ("BIN", "UMI_BIN", "TARGET_BIN", "PREPARE_BIN"))
+            extra = f"process {{\nwithName: 'CARMACK_.*' {{\ncontainer='{tag}'\ncontainerOptions='--pull=never --platform={platform} --user {os.getuid()}:{os.getgid()} -e XDG_CACHE_HOME=/tmp/cache -e MPLCONFIGDIR=/tmp/mpl {disabled}'\n}}\n}}\n"
+        return COMMON + extra
+
+    run_pair(root, tag, settings)
+
+
+def run_pair(root, tag, settings):
     with Path("tests/data/samplesheet_test.csv").open() as handle:
         pair = next(csv.DictReader(handle))
     flow = root / "main.nf"
@@ -87,11 +99,7 @@ def compare(root, tag, platform):
     for mode in ("python", "native"):
         config = root / (mode + ".config")
         trace = root / (mode + ".tsv")
-        extra = "includeConfig 'check.config'\n"
-        if mode == "python":
-            disabled = " ".join(f"-e CARMACK_NATIVE_{name}=0" for name in ("BIN", "UMI_BIN", "TARGET_BIN", "PREPARE_BIN"))
-            extra = f"process {{\nwithName: 'CARMACK_.*' {{\ncontainer='{tag}'\ncontainerOptions='--pull=never --platform={platform} --user {os.getuid()}:{os.getgid()} -e XDG_CACHE_HOME=/tmp/cache -e MPLCONFIGDIR=/tmp/mpl {disabled}'\n}}\n}}\n"
-        config.write_text(COMMON + extra)
+        config.write_text(settings(mode))
         subprocess.run(
             [
                 "nextflow",
@@ -109,6 +117,7 @@ def compare(root, tag, platform):
                 str(Path(pair["fastq_2"]).resolve()),
             ],
             check=True,
+            stdout=sys.stderr,
         )
         results.append(collect(trace, tag, mode == "native"))
     if results[0] != results[1]:
