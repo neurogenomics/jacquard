@@ -374,22 +374,24 @@ deduplication and total workflow time before selecting a build for production.
 ## Compare local Carmack read preparation
 
 For a developer comparison on Linux arm64 Docker, use a trusted local runtime built from
-[Carmack a73c01f](https://github.com/neurogenomics/carmack/commit/a73c01f3427c7f0dfd7d8cf6f0968f43134e01b7).
-This is an experimental build. The published image and submodule remain the pipeline defaults.
+[Carmack 6b2289e](https://github.com/neurogenomics/carmack/commit/6b2289efe8cfef2a04a75d07807ac7aca8f816c2).
+This experimental reader rejects malformed FASTQ records, including a missing final quality
+line. Regenerate the config for this build. Existing configs still select their original image.
+The published image and submodule remain the pipeline defaults.
 You need Bash, Git, Python 3, Nextflow and local Docker. Use a checkout path containing only
 letters, digits, slashes, dots, underscores and hyphens. The build needs network access for
 dependencies. From the Jacquard root, with a separate Carmack checkout containing that commit:
 
 ```bash
 set -euo pipefail
-rev=a73c01f3427c7f0dfd7d8cf6f0968f43134e01b7
+rev=6b2289efe8cfef2a04a75d07807ac7aca8f816c2
 mkdir -p work
 build=$(mktemp -d "$PWD/work/runtime.XXXXXXXX")
 mkdir "$build/src"
 git -C /path/to/carmack archive "$rev" | tar xf - -C "$build/src"
-docker build --platform linux/arm64 --target runtime --build-arg CARMACK_VERSION=0.0.0+a73c01f \
+docker build --platform linux/arm64 --target runtime --build-arg CARMACK_VERSION=0.0.0+6b2289e \
     --label "org.opencontainers.image.revision=$rev" \
-    --label org.opencontainers.image.version=0.0.0+a73c01f \
+    --label org.opencontainers.image.version=0.0.0+6b2289e \
     --iidfile "$build/image.id" "$build/src"
 config=$(tools/carmack/compare-docker.sh "$(cat "$build/image.id")")
 tools/carmack/test-refusals.sh "$config"

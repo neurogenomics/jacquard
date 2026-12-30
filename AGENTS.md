@@ -68,5 +68,7 @@ The module pin remains the production reference. See `docs/usage.md`.
 
 `tools/carmack/compare-docker.sh` takes an explicit local image ID and checks four real modules
 against Python before printing a developer config. Run `tools/carmack/test-refusals.sh` on that
-config as well. Keep the build and generated files under `work/`. This comparison does not move
-the published Carmack pin or change workflow defaults. See `docs/usage.md`.
+config as well. On upgrades, verify the installed version, executable and source tree against
+the new build and test rejection of the previous version. Keep generated files under `work/`.
+This comparison does not move the published Carmack pin or change workflow defaults.
+See `docs/usage.md`.
