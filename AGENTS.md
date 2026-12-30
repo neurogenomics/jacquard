@@ -49,6 +49,14 @@ just dev             # creates/refreshes .venv and drops you into it
 - `git add -p` is interactive and unavailable; to split one file's hunks across commits, stage a
   filtered patch with `git apply --cached`.
 
+## Local Docker overrides
+
+For the barcode join, Bowtie2 and Carmack comparisons, test with Jacquard's default
+`docker.registry = 'quay.io'` in effect. Prefix local tags with `127.0.0.1/` and include
+the full image ID. Nextflow can prefix a bare or plain `localhost/` name with the default
+registry. Keep the image ID check and `--pull=never` scoped to each selected task.
+Check that an incorrect expected ID stops the launch. Leave production pins unchanged.
+
 ## Barcode resynchronisation
 
 The optional standalone Blood join lives in `blood/`. For changes to either implementation
@@ -74,9 +82,7 @@ config as well. Test `linux/amd64` and `linux/arm64` separately, passing the exp
 as the second argument to `compare-docker.sh`. On upgrades, verify the installed version,
 the executable for each architecture and the shared source tree. Test rejection of the
 previous version and a mismatched platform. Keep generated files under `work/`.
-Keep Jacquard's `quay.io` default active in both test arms. Use the full
-`127.0.0.1/jacquard-carmack:<image-id-hex>` tag with `--pull=never`. Nextflow can
-prefix an unqualified name or a plain `localhost/` name with the default registry.
+Use the full `127.0.0.1/jacquard-carmack:<image-id-hex>` tag for the four modules.
 This comparison does not move the published Carmack pin or change workflow defaults.
 See `docs/usage.md`.
 

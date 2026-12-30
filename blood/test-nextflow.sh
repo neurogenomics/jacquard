@@ -15,7 +15,8 @@ workflow {
     RESYNCBARCODES(channel.of(tuple([id: 'check'], reads, barcodes)))
 }
 NF
-nextflow -C "$config" run "$smoke/main.nf" -with-docker -work-dir "$smoke/work" --data "$PWD/tests/data"
+echo "docker.registry = 'quay.io'" > "$smoke/registry.config"
+nextflow -C "$smoke/registry.config,$config" run "$smoke/main.nf" -with-docker -work-dir "$smoke/work" --data "$PWD/tests/data"
 python3 bin/resync_barcodes.py --reads tests/data/scrna_trimmed_r1.fastq.gz \
     --barcodes tests/data/scrna_barcodes.fastq.gz --output "$smoke/expected.gz"
 # The Python writer includes the output filename. The native writer uses gzip -n.

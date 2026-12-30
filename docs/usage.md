@@ -340,9 +340,12 @@ config=$(blood/build-docker.sh) && nextflow -c "$config" run . -profile test,doc
 
 Reuse the same `-c "$config"` with your Docker run to select the local image and
 `--native /usr/local/bin/resync` for `RESYNCBARCODES`. This replaces any custom
-`ext.args` on that process. All workers must have the image locally. The tag includes
-the image ID and the build does not publish the image. Rebuild after changing the
-Blood source or Dockerfile. Omit the config to restore the standard Python join.
+`ext.args`, `beforeScript` and `containerOptions` on that process. The generated tag
+`127.0.0.1/jacquard-resync:<image-id-hex>` keeps Nextflow from adding the default
+registry. The task checks the local image ID before launch and uses `--pull=never`.
+Every worker needs this tag locally. No registry server is needed. Rebuild older
+configs and rebuild after changing the Blood source or Dockerfile. Omit the config
+to restore the standard Python join.
 
 To test just the configured module, run `blood/test-nextflow.sh "$config"` with Nextflow
 and Python 3 available. The script leaves its small test run under `work/`.
@@ -367,7 +370,11 @@ The source, build products and test runs stay under `work/`.
 
 To compare the candidate with the standard image, add `-c "$config"` before `run` in the same
 Docker invocation. Use separate work and results directories for each run. The config selects
-only `BOWTIE2_ALIGN` and depends on the local image. Omit the config to restore the normal image.
+only `BOWTIE2_ALIGN` and replaces its `beforeScript` and `containerOptions`. The task
+checks the image ID locally and uses `--pull=never --platform linux/amd64`. Every worker
+needs the local `127.0.0.1/jacquard-bowtie2-a1a9401:<image-id-hex>` tag. The numeric
+address prevents a default registry prefix. No registry server is needed. Regenerate
+older configs before use. Omit the config to restore the normal image.
 
 Check the BAM program header as well as the trace. The selected aligner should run from
 `/opt/align-a1a9401/`. A container may put its original conda tools first on the search path.
