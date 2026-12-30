@@ -106,6 +106,37 @@ class ExportTests(unittest.TestCase):
             self.run_export(*extra)
         self.assertFalse(list(self.root.glob("*.json")))
 
+    def project_bin_launch(self):
+        direct = f"{self.tag} /bin/bash {self.launch} nxf_trace"
+        wrapped = f'{self.tag} /bin/bash -c "eval $(nxf_container_env); /bin/bash {self.launch} nxf_trace"'
+        helper = 'nxf_container_env() {\ncat << EOF\nexport PATH="\\$PATH:/project/bin"\nEOF\n}\n'
+        return helper + self.launch.read_text().replace(direct, wrapped)
+
+    def test_scoped_task_with_project_bin(self):
+        self.launch.write_text(self.project_bin_launch())
+        self.run_export()
+
+    def test_refuse_different_project_bin_launch(self):
+        wrapped = self.project_bin_launch()
+        for before, after in (
+            ("/bin/bash -c", "/bin/sh -c"),
+            ("nxf_container_env);", "different);"),
+            ("; /bin/bash", "; echo extra; /bin/bash"),
+            ("nxf_trace", "nxf_trace; echo extra"),
+            (str(self.launch), "/other/.command.run"),
+            ("--pull=never", "--pull=always"),
+            ("dst=/opt/check", "dst=/elsewhere"),
+            (f"{self.tag} /bin/bash", "other /bin/bash"),
+            ("export PATH=", "export OTHER="),
+            ("/project/bin", "/project/bin$(echo extra)"),
+            ("\nEOF\n", "\nexport OTHER=1\nEOF\n"),
+        ):
+            with self.subTest(before=before):
+                changed = wrapped.replace(before, after)
+                self.assertNotEqual(changed, wrapped)
+                self.launch.write_text(changed)
+                self.refuse()
+
     def test_identity_conflicts(self):
         self.refuse({**self.row, "task_id": "24"})
         self.refuse({**self.row, "status": "CACHED"})

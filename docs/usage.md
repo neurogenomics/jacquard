@@ -447,8 +447,12 @@ trace.fields = 'task_id,hash,name,status,container,exit,submit,start,complete,du
 The exporter checks the verified config's adjacent guards, live image ID and labels. For each
 completed read preparation task it checks the task hash against its work directory, the
 command, the guarded Docker launch, the local exit code and the native completion marker.
-It ignores unrelated processes and skips failed and cached attempts. A missing marker on a
-completed task stops the export. An absent receipt gives no evidence of either backend.
+It accepts the direct trace command and Nextflow's shell wrapper that appends the project
+`bin` directory to PATH. For the wrapped form the exporter checks the PATH helper and
+the exact command for this task without running shell text. Other environment wrappers
+remain unsupported. The exporter ignores unrelated processes and skips failed and cached
+attempts. A missing marker on a completed task stops the export. An absent receipt gives
+no evidence of either backend.
 
 The result is a private file beside the trace named `jacquard-carmack-<trace_sha256>.json`.
 It is created once. For a collector expecting `pipeline_info/execution_trace*.txt`, copy the

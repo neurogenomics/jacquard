@@ -82,3 +82,6 @@ See `docs/usage.md`.
 Keep the Carmack receipt export optional. Run `python3 -B tools/carmack/test_export_receipts.py`
 and the comparison refusal checks on both platforms. Retain trace byte identity, scoped task
 checks and rejection of Python-only controls. Do not commit receipts, traces or work directories.
+
+Exercise both the direct Docker trace command and the project `bin` PATH wrapper.
+Check the unmodified full workflow trace and retain rejection tests for altered launchers.
