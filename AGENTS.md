@@ -115,6 +115,11 @@ pins unchanged when changing developer overrides.
 
 ## Published Carmack comparisons
 
+A pipeline upgrade moves all seven module tags, the gitlink and the version assertions
+together. Keep the historical pair in `tools/carmack/published.csv` independent of this pin.
+Check ordered reads, duplicate winners, tags, matrices and reports before accepting a new
+version. Keep the existing RNA channels when resolving a version-only conflict.
+
 For a new comparison pair, verify the release digests, full revisions, product counts and
 expected layout differences in `tools/carmack/published.csv` and `published.py`. Run
 `python3 -B -m unittest discover -s tools/carmack` and the Linux amd64 comparison in

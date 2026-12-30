@@ -2,7 +2,7 @@ process CARMACK_EXTRACTUMIS {
     tag "$meta.id"
     label 'process_single'
 
-    container 'ghcr.io/neurogenomics/carmack:sha-2a19d26'
+    container 'ghcr.io/neurogenomics/carmack:sha-6a77e9e'
 
     input:
     tuple val(meta), path(r1_annotated)

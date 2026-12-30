@@ -33,8 +33,10 @@ is exactly `sha-<pin>`, and name the offending tags when it is not.
    exist, and `just carmack-image` fails at the pull.
 3. Replace the tag in every carmack `container` directive (seven modules today), so it names the new
    `sha-<7>`.
-4. Refresh the snapshots. Grep for the old short sha afterwards, outside `.git` and `external`; it
-   should appear nowhere.
+4. Check each snapshot difference against the previous revision. For a version-only update,
+   change just the recorded versions and run the affected tests. Check for the old short sha
+   under `modules/`, `conf/`, `subworkflows/` and `tests/`. The two-release comparison keeps
+   its original pair in `tools/carmack/published.csv` and `docs/usage.md`.
 
 A carmack commit that isn't on `main` has no published image. To try one, build it locally under
 a tag of your own, and don't commit the modules pointing at it.
