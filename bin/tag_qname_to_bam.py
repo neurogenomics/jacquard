@@ -12,7 +12,10 @@ repository's `core` package.
 from __future__ import annotations
 
 import argparse
+import os
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pysam
@@ -52,16 +55,67 @@ def retag_bam(source: Path, destination: Path, threads: int = 1) -> int:
     return written
 
 
+def native_retag(source: Path, destination: Path, threads: int, binary: Path) -> None:
+    """Replace the destination only after the decoder, tagger and BAM writer all succeed."""
+    source = source.resolve(strict=True)
+    if source == destination.resolve() or (destination.exists() and not destination.is_file()) or destination.is_symlink():
+        raise ValueError("Need distinct input and output BAM paths")
+    for suffix in (".csi", ".bai"):
+        if any(os.path.lexists(p) for p in (str(destination) + suffix, destination.with_suffix(suffix))):
+            raise ValueError("Refusing to leave a stale output index")
+    if threads < 1:
+        raise ValueError("Need at least one compression worker")
+    pysam.quickcheck(str(source))
+    with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
+        product = Path(tmp) / "new.bam"
+        # A valid BAM prefix can still result from a failed upstream process. Check each
+        # exit status and the filter's success signal before publishing anything.
+        with tempfile.TemporaryFile(dir=tmp) as status, subprocess.Popen(["gzip", "-dc", str(source)], stdout=subprocess.PIPE) as decode:
+            try:
+                with subprocess.Popen([binary.resolve(strict=True)], stdin=decode.stdout, stdout=subprocess.PIPE, stderr=status) as tagger:
+                    decode.stdout.close()
+                    try:
+                        # Use the installed HTSlib to frame and compress the records. Suppress
+                        # the extra program header so this matches AlignmentFile(template=...).
+                        pysam.view(
+                            "--no-PG",
+                            "-@",
+                            str(threads),
+                            "-b",
+                            "-o",
+                            str(product),
+                            f"/dev/fd/{tagger.stdout.fileno()}",
+                            catch_stdout=False,
+                        )
+                    finally:
+                        tagger.stdout.close()
+                    status_code = tagger.wait()
+                    status.seek(0)
+                    if status_code or status.read(64) != b"retag-v1 complete\n":
+                        raise ValueError("Native tagger failed or did not confirm completion. Check BAM and CB/UR fields.")
+            finally:
+                decode.stdout.close()
+            if decode.wait():
+                raise ValueError("BAM decompression failed")
+        pysam.quickcheck(str(product))
+        os.replace(product, destination)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--threads", type=int, default=1)
+    parser.add_argument("--native", type=Path, help="Use the specified local Blood tagger for BAM input")
     args = parser.parse_args(argv)
 
     try:
-        retag_bam(args.input, args.output, args.threads)
-    except ValueError as error:
+        if args.native is None:
+            retag_bam(args.input, args.output, args.threads)
+        else:
+            native_retag(args.input, args.output, args.threads, args.native)
+            print("TAGQNAME native complete", file=sys.stderr)
+    except (ValueError, OSError, pysam.SamtoolsError) as error:
         print(f"ERROR: {error}", file=sys.stderr)
         return 1
     return 0

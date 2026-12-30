@@ -1,0 +1,46 @@
+name: Native BAM tagging
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/tagqname.yml"
+      - "tools/tagqname/**"
+      - "bin/tag_qname_to_bam.py"
+      - "modules/local/tagqname/main.nf"
+      - "lib/core/tests/test_native_tagqname.py"
+      - "lib/core/tests/test_tag_qname_to_bam.py"
+permissions:
+  contents: read
+
+jobs:
+  parity:
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.12"
+      - uses: nf-core/setup-nextflow@893c28b667aedeba26e37f296d260ccc5bc4d914
+        with:
+          version: "25.10.4"
+      - name: Compare the module and test malformed input
+        run: |
+          set -euo pipefail
+          config=$(tools/tagqname/build-docker.sh)
+          test -s "$config"
+          image=$(cat "$(dirname "$config")/image")
+          # Also exercise the local parent selection with a trusted runtime.
+          parent=$(docker build -q --target standalone tools/tagqname)
+          local_config=$(tools/tagqname/build-docker.sh "$parent")
+          test -s "$local_config"
+          id=$(docker create --pull=never "$image")
+          trap 'docker rm "$id" >/dev/null' EXIT
+          export TAGQNAME_TEST_BINARY="$RUNNER_TEMP/retag"
+          docker cp "$id:/usr/local/bin/retag" "$TAGQNAME_TEST_BINARY"
+          python -m pip install pytest==9.1.1 pysam==0.24.1
+          python -m pytest -q lib/core/tests/test_{native_tagqname,tag_qname_to_bam}.py

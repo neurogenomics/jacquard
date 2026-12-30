@@ -1,0 +1,5 @@
+Package {
+    name: "retag"
+    version: "0.1.0"
+    entry: "retag.main.main"
+}
