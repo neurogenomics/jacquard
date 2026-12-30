@@ -12,6 +12,21 @@ fi
 test ! -s "$dir/rejected"
 grep -q 'full local image ID' "$dir/rejected.log"
 
+# Keep the image labels intact but replace the installed package version.
+metadata=$(docker run --rm --network none --pull=never --entrypoint python "$id" -I -c '
+from importlib.metadata import distribution
+d = distribution("carmack")
+print(next(d.locate_file(f) for f in d.files if str(f).endswith(".dist-info/METADATA")))
+')
+printf 'Metadata-Version: 2.1\nName: carmack\nVersion: 0.0.0+a73c01f\n' >"$dir/old.metadata"
+if docker run --rm -i --pull=never --network none --entrypoint python \
+    --mount "type=bind,src=$dir/old.metadata,dst=$metadata,readonly" \
+    "$id" -I - < tools/carmack/check_image.py >"$dir/version.log" 2>&1; then
+    echo "Accepted the previous installed Carmack version" >&2
+    exit 1
+fi
+grep -q 'Unexpected Carmack package version' "$dir/version.log"
+
 # Simulate a different executable under the same path without modifying the image.
 if docker run --rm -i --pull=never --network none --entrypoint python \
     --mount "type=bind,src=$PWD/tools/carmack/guard/native,dst=/usr/local/bin/carmack-blood,readonly" \
