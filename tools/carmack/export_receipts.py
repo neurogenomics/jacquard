@@ -15,6 +15,7 @@ from pathlib import Path
 from compare import ROUTES
 
 REVISION = "6b2289efe8cfef2a04a75d07807ac7aca8f816c2"
+INPUT_ERRORS = (OSError, ValueError, TypeError, KeyError, csv.Error, subprocess.SubprocessError)
 REQUIRED = {"task_id", "hash", "name", "status", "exit", "container", "workdir", "submit"}
 
 
@@ -145,7 +146,7 @@ def main():
         parser.error(str(exc))
     except FileExistsError:
         parser.error("Receipt already exists")
-    except OSError, ValueError, TypeError, KeyError, csv.Error, subprocess.SubprocessError:
+    except INPUT_ERRORS:
         parser.error("Could not verify trace, task files or local Docker image")
     print(f"Exported {count} native execution receipts beside the trace.")
 
