@@ -51,6 +51,13 @@ class PublishedTests(unittest.TestCase):
         path = self.root / "scrna/sample.none.barcodes.fastq.gz"
         path.parent.mkdir()
         layout = {"cell_barcode": {"start": 0, "length": 1}, "umi": {"start": 1, "length": 2}, "length": 3}
+        layout["chemistry"] = "carmack_custom_seq_1_0"
+        layout["components"] = [
+            {"name": "cell", "type": "BARCODE", "start": 0, "length": 1},
+            {"name": "umi", "type": "UMI", "start": 1, "length": 2},
+        ]
+        annotations = self.root / "sample.r1_tgidx.fastq.gz"
+        annotations.write_bytes(gzip.compress(b"@a cell=A umi=CN\nN\n+\n!\n"))
         desc = self.root / pub.LAYOUT
         desc.write_text(json.dumps(layout))
         for data in (b"", b"@a\nACN\n+\n!!\n", b"@a\nAC\n+\n!!\n"):
@@ -59,10 +66,26 @@ class PublishedTests(unittest.TestCase):
                 pub.layout_check(self.root)
         path.write_bytes(gzip.compress(b"@a\nACN\n+\n!!!\n"))
         pub.layout_check(self.root)
+        layout["cell_barcode"]["length"] = 2
+        layout["umi"] = {"start": 2, "length": 1}
+        desc.write_text(json.dumps(layout))
+        with self.assertRaises(ValueError):
+            pub.layout_check(self.root)
+        layout["components"][0]["length"] = 2
+        layout["components"][1].update(start=2, length=1)
+        desc.write_text(json.dumps(layout))
+        with self.assertRaises(ValueError):
+            pub.layout_check(self.root)
         layout["umi"]["start"] = 0
         desc.write_text(json.dumps(layout))
         with self.assertRaises(ValueError):
             pub.layout_check(self.root)
+
+    def test_nextflow_eval_keys(self):
+        for key in ("nxf_out_eval_2", "nxf_out_eval_4_2"):
+            env = f"\n{key}={self.version}\n/{key}/=exit:0\n"
+            self.assertEqual(pub.VERSION.findall(env), [self.version])
+        self.assertEqual(pub.VERSION.findall("nxf_out_eval_4_2_3=wrong"), [])
 
     def test_image_identity(self):
         info = {"Os": "linux", "Architecture": "amd64", "Id": "expected", "Config": {"Labels": {"org.opencontainers.image.revision": "1234567"}}}
@@ -119,3 +142,20 @@ class PublishedTests(unittest.TestCase):
         runs[-1]["tasks"][pub.LINEAR]["files"]["result"] = "different"
         with patch("published.run", side_effect=runs), self.assertRaises(ValueError):
             pub.benchmark(self.root, "test", self.image, newer, linear=True)
+
+    def test_extra_layout_stable(self):
+        def run(_root, name, image, *_):
+            files = {"product": "same"}
+            if image != self.image:
+                files[pub.LAYOUT] = name
+            return {"run": name, "tasks": {"CARMACK_PREPAREREADS": {"files": files}}}
+
+        with patch("published.run", side_effect=run), self.assertRaisesRegex(ValueError, "B2"):
+            pub.benchmark(self.root, "prep", self.image, pub.Image("7654321", "new", "other"))
+
+    def test_nonreport_uses_exact_bytes(self):
+        text = self.root / "sample.detected_targets.txt"
+        text.write_bytes(self.stats)
+        digest = pub.product(text, self.version)
+        text.write_bytes(self.stats.replace(b"08:", b"09:"))
+        self.assertNotEqual(digest, pub.product(text, self.version))

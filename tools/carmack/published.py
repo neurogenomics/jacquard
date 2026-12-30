@@ -14,6 +14,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+import accessories
 from compare import COMMON, FLOW, ROUTES, digest
 
 LINEAR = "CARMACK_LINEARDEDUP"
@@ -21,7 +22,7 @@ LAYOUT = "sample.none.barcodes.json"
 COUNTS = dict(zip(ROUTES, (10, 5, 7, 9), strict=True))
 COUNTS[LINEAR] = 6
 BAM = Path("tests/data/linear_dedup_fixture.bam")
-VERSION = re.compile(r"^nxf_out_eval_\d+_\d+=(.+)$", re.MULTILINE)
+VERSION = re.compile(r"^nxf_out_eval_\d+(?:_\d+)?=(.+)$", re.MULTILINE)
 CLOCK = re.compile(rb"# Report generated at: [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:]{8} UTC")
 LINEAR_FLOW = """
 include { CARMACK_LINEARDEDUP } from '../../modules/local/carmack/lineardedup'
@@ -77,7 +78,7 @@ def published(pull):
 
 def product(path, version):
     if not path.name.endswith("_stats.txt"):
-        return digest(path)
+        return hashlib.sha256(path.read_bytes()).hexdigest() if path.suffix == ".txt" else digest(path)
     lines = path.read_bytes().splitlines(keepends=True)
     if len(lines) < 3 or lines[0].rstrip() != f"# Carmack version: {version}".encode() or not CLOCK.fullmatch(lines[1].rstrip()):
         raise ValueError(f"Invalid version or clock in {path.name}")
@@ -86,20 +87,49 @@ def product(path, version):
 
 def layout_check(folder):
     layout = json.loads((folder / LAYOUT).read_bytes())
+    parts = layout["components"]
+    if layout["chemistry"] != "carmack_custom_seq_1_0" or len(parts) < 2:
+        raise ValueError("Unexpected chemistry or missing components")
     offset = 0
-    for key in ("cell_barcode", "umi"):
-        span = layout[key]
-        if span["start"] != offset or type(span["length"]) is not int or span["length"] <= 0:
-            raise ValueError("Invalid barcode layout span")
-        offset += span["length"]
-    if layout["length"] != offset:
-        raise ValueError("Inconsistent record length")
+    for i, part in enumerate(parts):
+        kind = "UMI" if i == len(parts) - 1 else "BARCODE"
+        if part["type"] != kind or part["start"] != offset or type(part["length"]) is not int or part["length"] <= 0:
+            raise ValueError("Unexpected component or offset")
+        offset += part["length"]
+    boundary = parts[-1]["start"]
+    if (
+        layout["cell_barcode"] != {"start": 0, "length": boundary}
+        or layout["umi"] != {"start": boundary, "length": offset - boundary}
+        or layout["length"] != offset
+    ):
+        raise ValueError("Layout spans differ from components")
+
+    # The fixture's upstream annotation records the component values in read order.
+    names = [part["name"].encode() for part in parts]
+    annotations = {}
+    with gzip.open(folder / "sample.r1_tgidx.fastq.gz") as source:
+        for header in source:
+            key, *tokens = header.split()
+            values = [token.split(b"=", 1) for token in tokens if b"=" in token]
+            if key in annotations:
+                raise ValueError("Duplicate fixture identifier")
+            annotations[key] = [(k, v) for k, v in values if k in names]
+            for _ in range(3):
+                if not source.readline():
+                    raise ValueError("Truncated annotations")
     count = 0
     with gzip.open(folder / "scrna/sample.none.barcodes.fastq.gz") as handle:
         for header in handle:
             seq, plus, quality = (handle.readline().rstrip(b"\r\n") for _ in range(3))
             if not header.startswith(b"@") or not plus.startswith(b"+") or len(seq) != offset or len(quality) != offset:
                 raise ValueError("Layout does not describe the barcode stream")
+            fields = annotations.pop(header.split()[0], [])
+            if (
+                [k for k, v in fields] != names
+                or [len(v) for k, v in fields] != [c["length"] for c in parts]
+                or b"".join(v for k, v in fields) != seq
+            ):
+                raise ValueError("Layout disagrees with upstream read annotations")
             count += 1
     if not count:
         raise ValueError("Empty barcode stream")
@@ -235,6 +265,8 @@ def benchmark(root, name, first, second, native_config=None, *, linear=False):
         row = run(root, name + mode, image, native_config, linear, image == second or second.native)
         runs.append(row)
         changed = differences(runs[0]["tasks"], row["tasks"], additional_layout=extra and image == second)
+        if mode == "B2":
+            changed.extend(differences(runs[1]["tasks"], row["tasks"]))
         if changed:
             raise ValueError(f"{name} {mode} changed products: {changed}")
         print("Verified pass", row["run"], file=sys.stderr)
@@ -264,6 +296,7 @@ def main():
         results["native"] = benchmark(root, "native", new, native, config)
         if differences(results["prepare"][1]["tasks"], results["native"][0]["tasks"]):
             raise ValueError("Published control changed between blocks")
+    results["helpers"] = accessories.benchmark(root, old, new)
     (root / "measurements.json").write_text(json.dumps(results, indent=2))
     for key, group in results.items():
         for row in group:

@@ -599,18 +599,21 @@ Only use a config you just generated and verified. Nextflow executes its content
 Each block runs the first image, the second twice and the first again with two CPUs per task.
 The linear module uses the duplicate fixture and checks the nine winning pairs and the index.
 A separate block runs the four preparation modules on the first pair of public input files.
-The optional third block compares preparation using the newer release with the local native
-build. Each native task must leave the expected command receipt.
+Another block runs CHEMISTRYADAPTERS and TAGQNAME against both releases. It compares
+the adapter FASTA with the declared sequences and the tagged BAM with the public SAM fixture.
+It also checks the reported pysam version. The optional native block compares preparation
+using the newer release with the local native build. Each native task must leave the expected
+command receipt.
 
 The checks include the CLI version and statistics header on every task. The report comparison
 omits only that version line and the generation time. It compares decoded gzip bytes in order,
 JSON with sorted keys and other products byte for byte. The newer release adds a layout file.
-The check validates its spans against the barcode stream and compares it between builds that
-produce it. The workflow does not consume this additional file during the comparison.
+The check validates its components against upstream read annotations and the barcode stream.
+It compares the layout between repeated passes and between builds that produce it. The workflow does not consume this additional file during the comparison.
 
 A successful run saves `measurements.json` in the reported work directory. The lines marked
 `VERIFIED` give block, pass, elapsed seconds including Nextflow startup, then each task's
 realtime in milliseconds, sampled peak RSS in bytes when available, and file count. Task
 timing includes the container and version query. The independent output checks run outside
-the timer. Keep the traces with the measurements. The two fixture blocks cannot establish
-whole-pipeline performance or the behaviour of other modules. No workflow pin changes.
+the timer. Keep the traces with the measurements. These module tests cannot establish
+whole-pipeline performance or the behaviour of other inputs. No workflow pin changes.

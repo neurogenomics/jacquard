@@ -118,6 +118,6 @@ pins unchanged when changing developer overrides.
 For a new comparison pair, verify the release digests, full revisions, product counts and
 expected layout differences in `tools/carmack/published.csv` and `published.py`. Run
 `python3 -B -m unittest discover -s tools/carmack` and the Linux amd64 comparison in
-`docs/usage.md`. Exercise the independent duplicate winners and barcode stream checks.
+`docs/usage.md`. Exercise the duplicate winners, barcode stream, tag and adapter checks on all seven modules.
 Keep the published control distinct from the Python control inside a native build. Do not
 commit measurements or temporary configs.
