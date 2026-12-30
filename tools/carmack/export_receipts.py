@@ -46,6 +46,27 @@ def check_image(tag, image, platform):
     )
 
 
+def trace_command(args, tag, launcher, lines):
+    """Recognise the two Docker launch forms without evaluating any shell text."""
+    if args[-4:] == [tag, "/bin/bash", str(launcher), "nxf_trace"]:
+        return True
+    # With a project bin directory, Nextflow passes PATH through a shell wrapper.
+    wrapped = f"eval $(nxf_container_env); /bin/bash {launcher} nxf_trace"
+    if args[-4:] != [tag, "/bin/bash", "-c", wrapped]:
+        return False
+    starts = [i for i, line in enumerate(lines) if line.startswith("nxf_container_env")]
+    if len(starts) != 1:
+        return False
+    start = starts[0]
+    helper = lines[start : start + 5]
+    return (
+        len(helper) == 5
+        and helper[:2] == ["nxf_container_env() {", "cat << EOF"]
+        and re.fullmatch(r'export PATH="\\\$PATH:/[a-zA-Z0-9/_.-]+/bin"', helper[2]) is not None
+        and helper[3:] == ["EOF", "}"]
+    )
+
+
 def verify_task(row, root, command, guard, tag, image, platform):
     folder = Path(row["workdir"])
     require(
@@ -80,7 +101,7 @@ def verify_task(row, root, command, guard, tag, image, platform):
         and "--platform=" + platform in args
         and f"type=bind,src={guard},dst=/opt/check,readonly" in mounts
         and f"type=bind,src={guard}/carmack,dst=/opt/conda/bin/carmack,readonly" in mounts
-        and args[-4:] == [tag, "/bin/bash", str(launcher), "nxf_trace"],
+        and trace_command(args, tag, launcher, lines),
         "Missing guarded Docker invocation",
     )
 
