@@ -8,7 +8,8 @@ if [[ $1 == --version ]]; then cli "$@"; exit; fi
 [[ $1 == --hide-progress ]] || exit 1
 expected=$2
 export CARMACK_RECEIPT
-CARMACK_RECEIPT=$(mktemp)
+# A forwarded host TMPDIR may not be mounted inside the task container.
+CARMACK_RECEIPT=$(mktemp "$PWD/.carmack-receipt.XXXXXXXXXX")
 trap 'rm -f "$CARMACK_RECEIPT"' EXIT
 export CARMACK_NATIVE_BIN=/opt/check/native
 export CARMACK_NATIVE_UMI_BIN=/opt/check/native

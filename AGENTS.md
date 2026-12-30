@@ -107,6 +107,10 @@ Check the unmodified full workflow trace and retain rejection tests for altered 
 
 ## Local Carmack SIF comparison
 
+Keep the native guard's temporary receipt in the task working directory. The host
+temporary directory may be absent from a later task's container. Exercise this case
+in `tools/carmack/test_guard.py` and regenerate local configs after guard changes.
+
 Use the Linux amd64 Apptainer procedure in docs/usage.md. Test the worker checksum,
 changed guard refusals and Docker compatibility with
 `python3 -m unittest discover -s tools/carmack`. Keep the public four-module comparison

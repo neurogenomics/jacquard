@@ -565,7 +565,13 @@ The timing includes Nextflow startup and worker checksum reads. It excludes veri
 after each invocation. All passes must match the first Python result.
 
 The comparison publishes the config path only after four execution receipts and 32
-matching products. The checksum pass reads the entire SIF on each task and adds I/O.
+matching products. The native guard writes its temporary receipt inside the task
+working directory, which must be writable. It removes that file on exit and keeps
+the successful command in `.carmack-executed`. Recreate older Docker and Apptainer
+comparison configs with this checkout because the exporter checks the guard scripts
+against the current source. For historical runs, use their original checkout.
+
+The checksum pass reads the entire SIF on each task and adds I/O.
 Keep the generated directory intact. This checks a trusted build for a developer
 comparison. A checksum does not authenticate its publisher.
 
