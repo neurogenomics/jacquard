@@ -33,6 +33,7 @@ workflow {
 """
 COMMON = """
 docker.enabled=true
+docker.registry='quay.io'
 docker.runOptions='--network none -e MPLBACKEND=Agg -e OPENBLAS_NUM_THREADS=1 -e PYTHONHASHSEED=0'
 process.cpus=2
 trace.raw=false

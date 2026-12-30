@@ -34,7 +34,8 @@ fi
 mkdir -p work
 tmp=$(mktemp -d "$PWD/work/carmack.XXXXXXXX")
 cp -R tools/carmack/guard "$tmp/"
-tag="jacquard-carmack:${id#sha256:}"
+# A registry-qualified name keeps Nextflow from prepending Jacquard's default registry.
+tag="127.0.0.1/jacquard-carmack:${id#sha256:}"
 docker tag "$id" "$tag"
 printf '%s\n' "$id" > "$tmp/image"
 printf '%s\n' "$platform" > "$tmp/platform"

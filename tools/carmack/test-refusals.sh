@@ -4,7 +4,7 @@ set -euo pipefail
 dir=$(dirname "${1:?Supply the verified config}")
 cd "$(dirname "$0")/../.."
 id=$(cat "$dir/image")
-tag="jacquard-carmack:${id#sha256:}"
+tag="127.0.0.1/jacquard-carmack:${id#sha256:}"
 platform=$(cat "$dir/platform")
 case "$platform" in
     linux/arm64) other=linux/amd64 ;;

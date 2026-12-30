@@ -22,7 +22,7 @@ class ExportTests(unittest.TestCase):
         self.config = self.root / "verified.config"
         self.guard = self.root / "guard"
         shutil.copytree(Path(__file__).parent / "guard", self.guard)
-        self.tag = "jacquard-carmack:" + "a" * 64
+        self.tag = "127.0.0.1/jacquard-carmack:" + "a" * 64
         self.image = "sha256:" + "a" * 64
         self.config.write_text(f"container = '{self.tag}'")
         (self.root / "image").write_text(self.image)
@@ -106,15 +106,78 @@ class ExportTests(unittest.TestCase):
             self.run_export(*extra)
         self.assertFalse(list(self.root.glob("*.json")))
 
-    def project_bin_launch(self):
+    def change_tag(self, tag):
+        self.launch.write_text(self.launch.read_text().replace(self.tag, tag))
+        self.tag = tag
+        self.row["container"] = tag
+        self.config.write_text(f"container = '{tag}'")
+
+    def test_legacy_local_tag(self):
+        self.change_tag(self.tag.removeprefix("127.0.0.1/"))
+        self.run_export()
+
+    def test_refuse_unexpected_registry_even_if_trace_and_launcher_agree(self):
+        self.change_tag(self.tag.replace("127.0.0.1/", "quay.io/"))
+        self.refuse()
+
+    def test_config_requires_one_exact_tag_matching_the_trace(self):
+        qualified = self.tag
+        legacy = self.tag.removeprefix("127.0.0.1/")
+        for tag, other in ((qualified, legacy), (legacy, qualified)):
+            self.change_tag(tag)
+            for declaration in (
+                f"container = '{other}'",
+                f"container = 'quay.io/{tag}'",
+                f"container = 'localhost/{legacy}'",
+                f"container = '{tag}1'",
+                f"// container = '{tag}'",
+                f"container = '{tag}'\ncontainer = '{other}'",
+            ):
+                with self.subTest(declaration=declaration):
+                    self.config.write_text(declaration)
+                    self.refuse()
+
+    def project_bin_launch(self, profile=False):
         direct = f"{self.tag} /bin/bash {self.launch} nxf_trace"
-        wrapped = f'{self.tag} /bin/bash -c "eval $(nxf_container_env); /bin/bash {self.launch} nxf_trace"'
-        helper = 'nxf_container_env() {\ncat << EOF\nexport PATH="\\$PATH:/project/bin"\nEOF\n}\n'
+        shell = "bash -C -e -u -o pipefail" if profile else "/bin/bash"
+        wrapped = f'{self.tag} /bin/bash -c "eval $(nxf_container_env); {shell} {self.launch} nxf_trace"'
+        helper = "nxf_container_env() {\ncat << EOF\n"
+        if profile:
+            helper += (
+                'export PYTHONNOUSERSITE="1"\n'
+                'export R_PROFILE_USER="/.Rprofile"\n'
+                'export R_ENVIRON_USER="/.Renviron"\n'
+                'export JULIA_DEPOT_PATH="/usr/local/share/julia"\n'
+            )
+        helper += 'export PATH="\\$PATH:/project/bin"\nEOF\n}\n'
         return helper + self.launch.read_text().replace(direct, wrapped)
 
     def test_scoped_task_with_project_bin(self):
         self.launch.write_text(self.project_bin_launch())
         self.run_export()
+
+    def test_project_docker_profile(self):
+        self.launch.write_text(self.project_bin_launch(profile=True))
+        self.run_export()
+
+    def test_refuse_changed_project_profile(self):
+        profile = self.project_bin_launch(profile=True)
+        simple = self.project_bin_launch()
+        for original, before, after in (
+            (profile, 'PYTHONNOUSERSITE="1"', 'PYTHONNOUSERSITE="0"'),
+            (profile, "/.Rprofile", "/other"),
+            (profile, 'export R_ENVIRON_USER="/.Renviron"\n', ""),
+            (profile, "/usr/local/share/julia", "/tmp/julia"),
+            (profile, "export PATH=", "export EXTRA=1\nexport PATH="),
+            (profile, "bash -C -e -u -o pipefail", "bash -e"),
+            (profile, "bash -C -e -u -o pipefail", "/bin/bash"),
+            (simple, "; /bin/bash ", "; bash -C -e -u -o pipefail "),
+        ):
+            with self.subTest(before=before, after=after):
+                changed = original.replace(before, after)
+                self.assertNotEqual(changed, original)
+                self.launch.write_text(changed)
+                self.refuse()
 
     def test_refuse_different_project_bin_launch(self):
         wrapped = self.project_bin_launch()

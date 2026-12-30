@@ -47,23 +47,33 @@ def check_image(tag, image, platform):
 
 
 def trace_command(args, tag, launcher, lines):
-    """Recognise the two Docker launch forms without evaluating any shell text."""
+    """Recognise the comparison and project Docker launchers without evaluating shell text."""
     if args[-4:] == [tag, "/bin/bash", str(launcher), "nxf_trace"]:
         return True
     # With a project bin directory, Nextflow passes PATH through a shell wrapper.
-    wrapped = f"eval $(nxf_container_env); /bin/bash {launcher} nxf_trace"
-    if args[-4:] != [tag, "/bin/bash", "-c", wrapped]:
-        return False
     starts = [i for i, line in enumerate(lines) if line.startswith("nxf_container_env")]
     if len(starts) != 1:
         return False
     start = starts[0]
-    helper = lines[start : start + 5]
+    # The project config sets four environment variables and a stricter process
+    # shell together. The standalone workflow has only the project bin path.
+    project_env = [
+        'export PYTHONNOUSERSITE="1"',
+        'export R_PROFILE_USER="/.Rprofile"',
+        'export R_ENVIRON_USER="/.Renviron"',
+        'export JULIA_DEPOT_PATH="/usr/local/share/julia"',
+    ]
+    path_index = start + 2
+    shell = "/bin/bash"
+    if lines[path_index : path_index + len(project_env)] == project_env:
+        path_index += len(project_env)
+        shell = "bash -C -e -u -o pipefail"
+    wrapped = f"eval $(nxf_container_env); {shell} {launcher} nxf_trace"
     return (
-        len(helper) == 5
-        and helper[:2] == ["nxf_container_env() {", "cat << EOF"]
-        and re.fullmatch(r'export PATH="\\\$PATH:/[a-zA-Z0-9/_.-]+/bin"', helper[2]) is not None
-        and helper[3:] == ["EOF", "}"]
+        args[-4:] == [tag, "/bin/bash", "-c", wrapped]
+        and lines[start : start + 2] == ["nxf_container_env() {", "cat << EOF"]
+        and lines[path_index + 1 : path_index + 3] == ["EOF", "}"]
+        and re.fullmatch(r'export PATH="\\\$PATH:/[a-zA-Z0-9/_.-]+/bin"', lines[path_index]) is not None
     )
 
 
@@ -113,11 +123,13 @@ def export(trace, config, work_root):
     image = read(trial / "image").decode().strip()
     platform = read(trial / "platform").decode().strip()
     require(re.fullmatch("sha256:[0-9a-f]{64}", image) and platform in ("linux/amd64", "linux/arm64"), "Invalid local image receipt")
-    tag = "jacquard-carmack:" + image.split(":")[1]
-    require(
-        config.name == "verified.config" and tag.encode() in read(config) and guard.resolve(strict=True) == guard,
-        "Expected verified comparison config",
-    )
+    require(config.name == "verified.config" and guard.resolve(strict=True) == guard, "Expected verified comparison config")
+    # Older comparisons used a bare local tag. Require a single exact declaration
+    # so another registry containing that suffix cannot qualify as a local run.
+    legacy = "jacquard-carmack:" + image.split(":")[1]
+    declarations = [line.strip() for line in read(config).decode().splitlines() if re.match(r"^\s*container\b", line)]
+    tag = legacy if declarations == [f"container = '{legacy}'"] else "127.0.0.1/" + legacy
+    require(declarations == [f"container = '{tag}'"], "Unexpected comparison image declaration")
     for file in ("native", "carmack"):
         require(read(guard / file) == read(Path(__file__).parent / "guard" / file), "Guard changed")
 
