@@ -91,3 +91,13 @@ except SystemExit as exc:
 else:
     raise SystemExit("Accepted a Python-only run as native")
 PY
+
+python3 -B test_export_receipts.py
+scratch=$(mktemp -d "$dir/receipt-check.XXXXXXXX")
+cp "$dir/native.tsv" "$scratch/execution_trace_native.txt"
+python3 -B export_receipts.py "$scratch/execution_trace_native.txt" "$dir/verified.config" "$dir/native"
+if python3 -B export_receipts.py "$dir/python.tsv" "$dir/verified.config" "$dir/python" >"$scratch/control.log" 2>&1; then
+    echo "Accepted Python control for native receipt export" >&2
+    exit 1
+fi
+grep -q 'Missing or linked evidence file' "$scratch/control.log"

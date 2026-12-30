@@ -418,3 +418,45 @@ Pass `-c "$config"` to a fresh local Nextflow Docker comparison to apply the che
 barcode extraction, UMI extraction, target assignment and paired preparation only. This config
 replaces any custom container options and before-script hooks on those tasks. It needs the
 same local Docker daemon, invoking user and absolute paths. Omit it to restore the published configuration.
+
+### Export local Carmack execution receipts
+
+A single image can run either implementation. Use the following optional step after a
+successful guarded comparison, before deleting the task work directories. Use the same
+local Docker daemon and keep the original absolute paths. The command inspects Docker
+metadata and reads the files left by the tasks. It does not start any tasks or containers.
+
+```bash
+trial=$(dirname "$config")
+python3 -B tools/carmack/export_receipts.py "$trial/native.tsv" "$config" "$trial/native"
+```
+
+For a separate guarded workflow run, supply its original `pipeline_info/execution_trace*.txt`
+file and the matching Nextflow work root in place of the first and third arguments. Include
+these trace settings in a local config before that run. The standalone comparison already
+sets them. An older trace without task identities cannot be reconstructed.
+
+```groovy
+trace.raw = false
+trace.fields = 'task_id,hash,name,status,container,exit,submit,start,complete,duration,realtime,%cpu,cpus,peak_rss,workdir'
+```
+
+The exporter checks the verified config's adjacent guards, live image ID and labels. For each
+completed read preparation task it checks the task hash against its work directory, the
+command, the guarded Docker launch, the local exit code and the native completion marker.
+It ignores unrelated processes and skips failed and cached attempts. A missing marker on a
+completed task stops the export. An absent receipt gives no evidence of either backend.
+
+The result is a private file beside the trace named `jacquard-carmack-<trace_sha256>.json`.
+It is created once. For a collector expecting `pipeline_info/execution_trace*.txt`, copy the
+original `native.tsv` byte for byte as `execution_trace_native.txt` in a fresh restricted
+`pipeline_info` directory and keep the receipt beside it. Keep work directories, original
+traces and receipts private. The trace contains paths and task labels.
+
+The JSON object contains `schema` (`jacquard-carmack-receipts/v1`), `trace_sha256` (lowercase
+hexadecimal SHA-256 of all original trace bytes), `image_id`, `revision` and `receipts`.
+Each receipt contains the unscoped `process`, native `command` and `task_key`. The key is the
+lowercase hexadecimal SHA-256 of the UTF-8 values of `trace_sha256`, `task_id` and `hash` in
+that order, separated by single tab characters with no trailing newline. Join to the exact
+trace and unique completed task before counting usage. These checks assume trusted, intact
+local work directories. They do not authenticate edited files or verify a production deployment.
