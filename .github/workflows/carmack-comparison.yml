@@ -48,6 +48,9 @@ jobs:
           config=$(tools/carmack/compare-docker.sh "$(cat work/runtime.id)" "$PLATFORM")
           test -s "$config"
           tools/carmack/test-refusals.sh "$config"
+          if [[ "$PLATFORM" == linux/amd64 ]]; then
+              python3 -B tools/carmack/published.py --pull --native-config "$config"
+          fi
       - name: Check native and Docker receipt validation
         run: python3 -m unittest discover -s tools/carmack
       - name: Compare the same local build under Apptainer

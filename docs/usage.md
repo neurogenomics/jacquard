@@ -578,3 +578,39 @@ records the Carmack source revision. Keep it with the original trace. It is sepa
 from Docker receipts and excludes cached tasks. Missing markers, unsupported launchers,
 changed guards and existing receipts stop export. Keep the inputs, work files and trace
 private.
+
+### Compare two published Carmack releases
+
+Run from the project root on Linux amd64 with Python 3.10 or later, Nextflow and Docker.
+Use the same path restrictions as the Docker comparison above. Both manifest digests, image
+IDs and full revisions are in `tools/carmack/published.csv`. This comparison holds the original
+release at `2a19d26` and the newer one at `6a77e9e`, independently of the pipeline pin.
+
+```bash
+python3 -B tools/carmack/published.py --pull
+```
+
+Omit `--pull` if both digests are already available. To include the native build, first run
+the amd64 Docker comparison above. Supply the trusted config it prints in the same invocation
+as the release checks, for example
+`python3 -B tools/carmack/published.py --pull --native-config "$config"`.
+Only use a config you just generated and verified. Nextflow executes its contents.
+
+Each block runs the first image, the second twice and the first again with two CPUs per task.
+The linear module uses the duplicate fixture and checks the nine winning pairs and the index.
+A separate block runs the four preparation modules on the first pair of public input files.
+The optional third block compares preparation using the newer release with the local native
+build. Each native task must leave the expected command receipt.
+
+The checks include the CLI version and statistics header on every task. The report comparison
+omits only that version line and the generation time. It compares decoded gzip bytes in order,
+JSON with sorted keys and other products byte for byte. The newer release adds a layout file.
+The check validates its spans against the barcode stream and compares it between builds that
+produce it. The workflow does not consume this additional file during the comparison.
+
+A successful run saves `measurements.json` in the reported work directory. The lines marked
+`VERIFIED` give block, pass, elapsed seconds including Nextflow startup, then each task's
+realtime in milliseconds, sampled peak RSS in bytes when available, and file count. Task
+timing includes the container and version query. The independent output checks run outside
+the timer. Keep the traces with the measurements. The two fixture blocks cannot establish
+whole-pipeline performance or the behaviour of other modules. No workflow pin changes.

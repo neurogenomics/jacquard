@@ -112,3 +112,12 @@ changed guard refusals and Docker compatibility with
 `python3 -m unittest discover -s tools/carmack`. Keep the public four-module comparison
 in the Linux workflow and the SIF and Docker receipt formats separate. Leave the published
 pins unchanged when changing developer overrides.
+
+## Published Carmack comparisons
+
+For a new comparison pair, verify the release digests, full revisions, product counts and
+expected layout differences in `tools/carmack/published.csv` and `published.py`. Run
+`python3 -B -m unittest discover -s tools/carmack` and the Linux amd64 comparison in
+`docs/usage.md`. Exercise the independent duplicate winners and barcode stream checks.
+Keep the published control distinct from the Python control inside a native build. Do not
+commit measurements or temporary configs.
