@@ -23,11 +23,11 @@ CONTROL_REP2,AEG588A2_S2_L001_R1_001.fastq.gz,AEG588A2_S2_L001_R2_001.fastq.gz
 CONTROL_REP2,AEG588A2_S2_L002_R1_001.fastq.gz,AEG588A2_S2_L002_R2_001.fastq.gz
 ```
 
-| Column    | Description                                                                              |
-| --------- | ---------------------------------------------------------------------------------------- |
-| `sample`  | Sample name. Repeat it to list one sample's lanes. Cannot contain spaces.                |
-| `fastq_1` | Full path to the reads 1 FastQ. Must be gzipped, with extension `.fastq.gz` or `.fq.gz`. |
-| `fastq_2` | Full path to the reads 2 FastQ, with the same requirements.                              |
+| Column    | Description                                                                                                                             |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `sample`  | Sample name. Repeat it for lanes of one library. Start with a letter or digit; use only letters, digits, dots, underscores and hyphens. |
+| `fastq_1` | Full path to the reads 1 FastQ. Must be gzipped, with extension `.fastq.gz` or `.fq.gz`.                                                |
+| `fastq_2` | Full path to the reads 2 FastQ, with the same requirements.                                                                             |
 
 All three columns are **mandatory**. Single-end input is not supported: carmack reads the barcode, UMI and
 target index off R1 and carries the raw R2 through to `prepare-reads`, so a row with an empty `fastq_2` is
@@ -55,10 +55,10 @@ parameters specific to this pipeline are below.
 
 ### Read preparation
 
-| Parameter        | Default                  | Description                                                                                                                                                                                         |
-| ---------------- | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--chemistry`    | `carmack_custom_seq_1_0` | carmack chemistry describing the barcode, UMI and target-index layout of R1. One of `carmack_custom_seq_1_0`, `carmack_custom_seq_1_0_primd`, `hydrop`; the list tracks the vendored carmack build. |
-| `--carmack_fast` | `false`                  | Pass `--fast` to `carmack extract-barcodes`, dropping its local-alignment fallback. Faster, at the cost of the barcodes only that stage recovers.                                                   |
+| Parameter        | Default                  | Description                                                                                                                                       |
+| ---------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--chemistry`    | `carmack_custom_seq_1_0` | carmack chemistry describing the barcode, UMI and target-index layout of R1. One of `carmack_custom_seq_1_0`, `carmack_custom_seq_1_0_primd`.     |
+| `--carmack_fast` | `false`                  | Pass `--fast` to `carmack extract-barcodes`, dropping its local-alignment fallback. Faster, at the cost of the barcodes only that stage recovers. |
 
 ### Arm gate
 
@@ -79,10 +79,11 @@ left as a sample quietly missing from the results.
 | ----------------- | ------- | ------------------------------------------------------------------------------------------------ |
 | `--skip_trimming` | `false` | Align and quantify the reads `prepare-reads` wrote, untrimmed. Every downstream step still runs. |
 
-Each arm that clears the gate is trimmed with fastp against an adapter FASTA built from the sequences
-the selected `--chemistry` declares, in both orientations — read-through reaches R2 as the reverse
-complement, and fastp does not reverse-complement a FASTA entry for you. No adapter sequence is ever
-configured; a chemistry declaring none falls back to fastp's read-pair overlap detection.
+Each arm that clears the gate is trimmed with fastp. The scTIP arm receives an adapter FASTA built
+from the sequences the selected `--chemistry` declares, in both orientations — read-through reaches
+R2 as the reverse complement, and fastp does not reverse-complement a FASTA entry for you. The scRNA
+arm uses fastp's read-pair overlap detection alone and resynchronises its separate barcode read
+afterwards.
 
 Trimming can leave an arm below `--min_arm_reads`. Such an arm is dropped exactly as the gate drops
 one, and its row in `arm_gate.tsv` is **replaced** with a `FAIL_TRIM` verdict carrying the post-trim
@@ -215,7 +216,7 @@ Use this parameter to choose a configuration profile. Profiles can give configur
 Several generic profiles are bundled with the pipeline which instruct the pipeline to use software packaged using different methods (Docker, Singularity, Podman, Shifter, Charliecloud, Apptainer, Conda) - see below.
 
 > [!IMPORTANT]
-> We highly recommend the use of Docker or Singularity containers for full pipeline reproducibility, however when this is not possible, Conda is also supported.
+> Docker is the profile tested in CI. Singularity and Apptainer can pull the pinned carmack container but do not yet have a CI test leg. Conda and Mamba alone cannot run this pipeline: carmack-derived processes have no Conda package or environment directive.
 
 The pipeline also dynamically loads configurations from [https://github.com/nf-core/configs](https://github.com/nf-core/configs) when it runs, making multiple config profiles for various institutional clusters available at run time. For more information and to check if your system is supported, please see the [nf-core/configs documentation](https://github.com/nf-core/configs#documentation).
 
@@ -242,7 +243,7 @@ If `-profile` is not specified, the pipeline will run locally and expect all sof
 - `wave`
   - A generic configuration profile to enable [Wave](https://seqera.io/wave/) containers. Use together with one of the above (requires Nextflow `24.03.0-edge` or later).
 - `conda`
-  - A generic configuration profile to be used with [Conda](https://conda.io/docs/). Please only use Conda as a last resort i.e. when it's not possible to run the pipeline with Docker, Singularity, Podman, Shifter, Charliecloud, or Apptainer.
+  - Inherited template profile; unsupported for the complete pipeline because the carmack-derived processes require their container.
 
 ### `-resume`
 
