@@ -307,7 +307,10 @@ read-name join in Blood. The standard workflow continues to use Python. Both pat
 the selected barcode records in input order, including their original headers and qualities.
 The native path needs a POSIX host with `/dev/fd`, `gzip` and a trusted executable. It uses
 two decompression processes and one compressor alongside the join. Allow for these processes
-when sizing a job. Gzip headers and compression can differ. Compare decompressed records.
+when sizing a job. The native join writes its intermediate FASTQ with `gzip -n -3`.
+This trades a larger file for less time compressing reads when most survive trimming.
+The Python writer is unchanged. Compare decompressed records because gzip headers and
+compression can differ.
 
 Build from the repository root with Blood 0.0.26 and run the cross-checks in the development environment.
 
