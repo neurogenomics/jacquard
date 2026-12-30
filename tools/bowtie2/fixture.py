@@ -35,6 +35,10 @@ def write_fixture(root):
                         seq = pair[mate]
                         stream.write(f"@{pair[0]}/{mate}\n{seq}\n+\n{'I' * len(seq)}\n".encode())
 
+        damaged = bytearray((root / f"mate{mate}.fq.gz").read_bytes())
+        damaged[-8] ^= 1
+        (root / f"damaged{mate}.fq.gz").write_bytes(damaged)
+
 
 if __name__ == "__main__":
     write_fixture(Path(sys.argv[1]))

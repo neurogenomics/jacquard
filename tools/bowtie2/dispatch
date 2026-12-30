@@ -1,2 +1,87 @@
-#!/bin/sh
-exec /opt/align-a1a9401/bowtie2 "$@"
+#!/opt/conda/bin/python3 -I
+"""Local comparison only. Require complete gzip streams before accepting paired output."""
+
+import os
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+from pathlib import Path
+
+ALIGNER = "/opt/align-a1a9401/bowtie2"
+
+
+def feed(path, writer):
+    # The last gzip checksum can fail after every FASTQ record was written.
+    # A pipe EOF alone cannot tell Bowtie2 whether a producer succeeded.
+    count = 0
+    with (
+        writer,
+        path.open("rb") as source,
+        subprocess.Popen(
+            ["/usr/bin/gzip", "-dc"],
+            stdin=source,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        ) as gzip,
+    ):
+        with gzip.stdout as stream:
+            for header in stream:
+                sequence = stream.readline()
+                plus = stream.readline()
+                quality = stream.readline()
+                if not (
+                    header.startswith(b"@")
+                    and plus.startswith(b"+")
+                    and quality.endswith(b"\n")
+                    and len(sequence) == len(quality)
+                    and sequence.rstrip(b"\r\n")
+                ):
+                    raise ValueError("incomplete four-line FASTQ record")
+                writer.write(header + sequence + plus + quality)
+                count += 1
+        if gzip.wait():
+            raise ValueError("decompression failed")
+    if not count:
+        raise ValueError("empty input")
+    return count
+
+
+def paired(args):
+    with ExitStack() as writers, ThreadPoolExecutor(max_workers=2) as pool, ExitStack() as stack:
+        sources = []
+        readers = []
+        for flag in ("-1", "-2"):
+            if args.count(flag) != 1 or args[-1] == flag:
+                raise ValueError("expected one file per mate")
+            i = args.index(flag) + 1
+            path = Path(args[i])
+            if "," in args[i] or path.suffix != ".gz" or not path.is_file():
+                raise ValueError("expected a regular .gz file per mate")
+            read_fd, write_fd = os.pipe()
+            readers.append(stack.enter_context(os.fdopen(read_fd, "rb")))
+            writer = writers.enter_context(os.fdopen(write_fd, "wb", buffering=65536))
+            sources.append((path, writer))
+            args[i] = f"/proc/self/fd/{read_fd}"
+
+        # Start both workers before the aligner. On startup failure ExitStack
+        # closes the read ends before the executor joins any blocked writer.
+        tasks = [pool.submit(feed, *source) for source in sources]
+        with subprocess.Popen([ALIGNER, *args], pass_fds=[r.fileno() for r in readers]) as aligner:
+            for reader in readers:
+                reader.close()
+            status = aligner.wait()
+            if tasks[0].result() != tasks[1].result():
+                raise ValueError("different mate counts")
+            return status
+
+
+if __name__ == "__main__":
+    args = sys.argv[1:]
+    if "-1" not in args and "-2" not in args:
+        os.execv(ALIGNER, [ALIGNER, *args])
+    try:
+        sys.exit(paired(args))
+    except (ValueError, OSError) as exc:
+        reason = str(exc) if isinstance(exc, ValueError) else "stream or process failure"
+        sys.exit(f"Bowtie2 paired gzip comparison failed ({reason})")
