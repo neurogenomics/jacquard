@@ -77,7 +77,7 @@ def trace_command(args, tag, launcher, lines):
     )
 
 
-def verify_task(row, root, command, guard, tag, image, platform):
+def task_files(row, root, command):
     folder = Path(row["workdir"])
     require(
         folder.parent.parent == root
@@ -100,6 +100,11 @@ def verify_task(row, root, command, guard, tag, image, platform):
     calls = re.findall(r"^carmack --hide-progress (\S+)", read(script).decode(), re.MULTILINE)
     require(calls == [command], "Unexpected Carmack command")
     lines = [line.strip() for line in read(launcher).decode().splitlines()]
+    return launcher, lines
+
+
+def verify_task(row, root, command, guard, tag, image, platform):
+    launcher, lines = task_files(row, root, command)
     runs = [shlex.split(line) for line in lines if line.startswith("docker run ")]
     require(len(runs) == 1, "Expected one local Docker invocation")
     args = runs[0]
@@ -133,6 +138,15 @@ def export(trace, config, work_root):
     for file in ("native", "carmack"):
         require(read(guard / file) == read(Path(__file__).parent / "guard" / file), "Guard changed")
 
+    def verify(row, command):
+        verify_task(row, root, command, guard, tag, image, platform)
+
+    raw, digest, receipts = verified_rows(trace, tag, verify)
+    check_image(tag, image, platform)
+    return publish(trace, raw, digest, receipts, "jacquard-carmack", {"image_id": image})
+
+
+def verified_rows(trace, tag, verify):
     raw = read(trace)
     digest = hashlib.sha256(raw).hexdigest()
     rows = csv.DictReader(io.StringIO(raw.decode()), delimiter="\t", strict=True)
@@ -152,14 +166,17 @@ def export(trace, config, work_root):
         require(row["submit"].strip() not in ("", "-") and task_hash not in seen_hashes, "Missing submit or duplicate task hash")
         seen_hashes.add(task_hash)
         command = ROUTES[process]
-        verify_task(row, root, command, guard, tag, image, platform)
+        verify(row, command)
         key = hashlib.sha256(f"{digest}\t{tid}\t{task_hash}".encode()).hexdigest()
         receipts.append({"task_key": key, "process": process, "command": command})
     require(receipts, "No completed guarded tasks")
-    check_image(tag, image, platform)
+    return raw, digest, receipts
+
+
+def publish(trace, raw, digest, receipts, prefix, identity):
     require(read(trace) == raw, "Trace changed during verification")
-    data = {"schema": "jacquard-carmack-receipts/v1", "trace_sha256": digest, "image_id": image, "revision": REVISION, "receipts": receipts}
-    target = trace.with_name(f"jacquard-carmack-{digest}.json")
+    data = {"schema": f"{prefix}-receipts/v1", "trace_sha256": digest, **identity, "revision": REVISION, "receipts": receipts}
+    target = trace.with_name(f"{prefix}-{digest}.json")
     with tempfile.NamedTemporaryFile(dir=trace.parent) as tmp:
         tmp.write((json.dumps(data, sort_keys=True) + "\n").encode())
         tmp.flush()

@@ -103,3 +103,11 @@ Exercise the direct Docker trace command, the PATH-only wrapper and the exact Ja
 environment and shell pair. Require the full declared tag to agree with the trace and
 launcher. Retain the older bare tag for existing verified comparisons only.
 Check the unmodified full workflow trace and retain rejection tests for altered launchers.
+
+## Local Carmack SIF comparison
+
+Use the Linux amd64 Apptainer procedure in docs/usage.md. Test the worker checksum,
+changed guard refusals and Docker compatibility with
+`python3 -m unittest discover -s tools/carmack`. Keep the public four-module comparison
+in the Linux workflow and the SIF and Docker receipt formats separate. Leave the published
+pins unchanged when changing developer overrides.

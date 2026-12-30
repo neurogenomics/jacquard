@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROUTES = {
@@ -31,14 +32,15 @@ workflow {
     CARMACK_PREPAREREADS(CARMACK_ASSIGNTARGETS.out.reads.map { meta, idx -> tuple(meta, idx, second) }, chemistry)
 }
 """
+TRACE = """process.cpus=2
+trace.raw=false
+trace.fields='task_id,hash,name,status,container,exit,submit,start,complete,duration,realtime,%cpu,cpus,peak_rss,workdir'
+"""
 COMMON = """
 docker.enabled=true
 docker.registry='quay.io'
 docker.runOptions='--network none -e MPLBACKEND=Agg -e OPENBLAS_NUM_THREADS=1 -e PYTHONHASHSEED=0'
-process.cpus=2
-trace.raw=false
-trace.fields='task_id,hash,name,status,container,exit,submit,start,complete,duration,realtime,%cpu,cpus,peak_rss,workdir'
-"""
+""" + TRACE
 
 
 def digest(path):
@@ -79,19 +81,32 @@ def collect(trace, tag, native):
 
 
 def compare(root, tag, platform):
+    def settings(mode):
+        extra = "includeConfig 'check.config'\n"
+        if mode == "python":
+            disabled = " ".join(f"-e CARMACK_NATIVE_{name}=0" for name in ("BIN", "UMI_BIN", "TARGET_BIN", "PREPARE_BIN"))
+            extra = f"process {{\nwithName: 'CARMACK_.*' {{\ncontainer='{tag}'\ncontainerOptions='--pull=never --platform={platform} --user {os.getuid()}:{os.getgid()} -e XDG_CACHE_HOME=/tmp/cache -e MPLCONFIGDIR=/tmp/mpl {disabled}'\n}}\n}}\n"
+        return COMMON + extra
+
+    run_pair(root, tag, settings)
+
+
+def run_pair(root, tag, settings, *, abba=False):
     with Path("tests/data/samplesheet_test.csv").open() as handle:
         pair = next(csv.DictReader(handle))
     flow = root / "main.nf"
     flow.write_text(FLOW)
     results = []
-    for mode in ("python", "native"):
+    timings = []
+    passes = ["python", "native"]
+    if abba:
+        passes += ["native-repeat", "python-repeat"]
+    for mode in passes:
         config = root / (mode + ".config")
         trace = root / (mode + ".tsv")
-        extra = "includeConfig 'check.config'\n"
-        if mode == "python":
-            disabled = " ".join(f"-e CARMACK_NATIVE_{name}=0" for name in ("BIN", "UMI_BIN", "TARGET_BIN", "PREPARE_BIN"))
-            extra = f"process {{\nwithName: 'CARMACK_.*' {{\ncontainer='{tag}'\ncontainerOptions='--pull=never --platform={platform} --user {os.getuid()}:{os.getgid()} -e XDG_CACHE_HOME=/tmp/cache -e MPLCONFIGDIR=/tmp/mpl {disabled}'\n}}\n}}\n"
-        config.write_text(COMMON + extra)
+        route = mode.split("-")[0]
+        config.write_text(settings(route))
+        start = time.perf_counter()
         subprocess.run(
             [
                 "nextflow",
@@ -109,11 +124,14 @@ def compare(root, tag, platform):
                 str(Path(pair["fastq_2"]).resolve()),
             ],
             check=True,
+            stdout=sys.stderr,
         )
-        results.append(collect(trace, tag, mode == "native"))
-    if results[0] != results[1]:
+        timings.append((mode, time.perf_counter() - start))
+        results.append(collect(trace, tag, route == "native"))
+    if any(result != results[0] for result in results[1:]):
         raise SystemExit("Native outputs differ from the Python control")
     print("All four native commands ran and all 32 outputs match", file=sys.stderr)
+    return timings
 
 
 if __name__ == "__main__":
