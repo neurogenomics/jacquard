@@ -434,9 +434,11 @@ uses the existing counting settings. The optional native comparison below is sep
 ## Compare local Carmack read preparation
 
 For a developer comparison on Linux amd64 or arm64 Docker, use a trusted local runtime built from
-[Carmack 6b2289e](https://github.com/neurogenomics/carmack/commit/6b2289efe8cfef2a04a75d07807ac7aca8f816c2).
-This experimental reader rejects malformed FASTQ records, including a missing final quality
-line. Regenerate the config for this build. Existing configs still select their original image.
+[Carmack c961b79](https://github.com/neurogenomics/carmack/commit/c961b797978db4fc3d0c6e9d858dcd63b0403960).
+This build checks for a missing or empty UMI on a matched read before dropping an empty
+insert. On retained unmatched reads it checks that the barcode sequence and qualities are
+ASCII and equal in length. Regenerate your config for this build. Existing configs
+continue to select their original image.
 The published image and submodule remain the pipeline defaults.
 You need Bash, Git, Python 3, Nextflow and local Docker. Use a checkout path containing only
 letters, digits, slashes, dots, underscores and hyphens. The build needs network access for
@@ -447,14 +449,14 @@ output checks only. From the Jacquard root, with a separate Carmack checkout con
 ```bash
 set -euo pipefail
 platform=linux/amd64
-rev=6b2289efe8cfef2a04a75d07807ac7aca8f816c2
+rev=c961b797978db4fc3d0c6e9d858dcd63b0403960
 mkdir -p work
 build=$(mktemp -d "$PWD/work/runtime.XXXXXXXX")
 mkdir "$build/src"
 git -C /path/to/carmack archive "$rev" | tar xf - -C "$build/src"
-docker build --platform "$platform" --target runtime --build-arg CARMACK_VERSION=0.0.0+6b2289e \
+docker build --platform "$platform" --target runtime --build-arg CARMACK_VERSION=0.0.0+c961b79 \
     --label "org.opencontainers.image.revision=$rev" \
-    --label org.opencontainers.image.version=0.0.0+6b2289e \
+    --label org.opencontainers.image.version=0.0.0+c961b79 \
     --iidfile "$build/image.id" "$build/src"
 config=$(tools/carmack/compare-docker.sh "$(cat "$build/image.id")" "$platform")
 tools/carmack/test-refusals.sh "$config"
@@ -507,9 +509,11 @@ trace.fields = 'task_id,hash,name,status,container,exit,submit,start,complete,du
 ```
 
 The exporter checks the verified config's adjacent guards, live image ID and labels.
-The one container declaration, trace and launcher must agree on the full tag. Earlier
-comparisons using `jacquard-carmack:<image-id-hex>` remain readable with their original
-verified config, guards and local image tag. Other registry prefixes are rejected. For each
+The one container declaration, trace and launcher must agree on the full tag.
+The exporter also accepts the bare local tag `jacquard-carmack:<image-id-hex>` for the
+same revision. Keep historical receipts with their original traces. To check an older
+build such as `6b2289e`, use its matching Jacquard checkout, verified config, guards
+and local image. Other registry prefixes are rejected. For each
 completed read preparation task it checks the task hash against its work directory, the
 command, the guarded Docker launch, the local exit code and the native completion marker.
 It accepts the direct trace command and Nextflow's shell wrapper that appends the project

@@ -1,11 +1,6 @@
 name: Local Carmack comparison
 on:
-  pull_request:
-    paths:
-      - ".github/workflows/carmack-comparison.yml"
-      - "tools/carmack/**"
-      - "modules/local/carmack/**"
-      - "tests/data/samplesheet_test.csv"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -28,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: neurogenomics/carmack
-          ref: 6b2289efe8cfef2a04a75d07807ac7aca8f816c2
+          ref: c961b797978db4fc3d0c6e9d858dcd63b0403960
           path: work/source
           persist-credentials: false
       - uses: nf-core/setup-nextflow@893c28b667aedeba26e37f296d260ccc5bc4d914

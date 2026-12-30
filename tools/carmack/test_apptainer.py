@@ -96,6 +96,11 @@ class ApptainerTests(unittest.TestCase):
         os.utime(self.f.marker, (1, 1))
         self.reject()
 
+    def test_reject_previous_revision(self):
+        previous = "6b2289efe8cfef2a04a75d07807ac7aca8f816c2"
+        self.f.config.write_text(self.f.config.read_text().replace(sif.REVISION, previous))
+        self.reject()
+
     def test_reject_different_revision(self):
         self.f.config.write_text(self.f.config.read_text().replace(sif.REVISION, "b" * 40))
         self.reject()

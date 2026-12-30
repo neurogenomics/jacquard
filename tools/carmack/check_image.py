@@ -10,8 +10,8 @@ from pathlib import Path
 import carmack
 
 runtimes = {
-    "linux/arm64": ("aarch64", "05600f9235001ea0a6cea3dd1d13ac5b1d940bb37d57cf0fe7482eed21ae8f13"),
-    "linux/amd64": ("x86_64", "bc30694e67f3f4f42bb6fd129cf1a7c2e7a75faf41b4f567c05f9c51d40d283f"),
+    "linux/arm64": ("aarch64", "32fecbad5170738625f2f249e07fe399025bf99eaf50057771eafd830b89764b"),
+    "linux/amd64": ("x86_64", "4618c4c0c820045729b182a2678e52d310c152266947f79b51f4ccea4fe029b1"),
 }
 if len(sys.argv) != 2 or sys.argv[1] not in runtimes:
     raise SystemExit("Expected a supported Linux image platform")
@@ -19,7 +19,7 @@ machine, executable_digest = runtimes[sys.argv[1]]
 if sys.platform != "linux" or platform.machine() != machine:
     raise SystemExit("Carmack runtime architecture differs from the image platform")
 
-if version("carmack") != "0.0.0+6b2289e":
+if version("carmack") != "0.0.0+c961b79":
     raise SystemExit("Unexpected Carmack package version")
 
 binary = Path("/usr/local/bin/carmack-blood")
@@ -34,5 +34,5 @@ digest = hashlib.sha256()
 for path in sorted([*root.rglob("*.py"), *root.rglob("*.tsv")]):
     digest.update(str(path.relative_to(root)).encode() + b"\0")
     digest.update(hashlib.sha256(path.read_bytes()).digest())
-if digest.hexdigest() != "46dfc9fe5390605f59c8bdad825317ccec5213cfbe3b32c2d9ada00d6901910a":
+if digest.hexdigest() != "0d85dbd927c16b145b0cba61b06f91eec5b3a559ca15aed69535d696162c0947":
     raise SystemExit("Unexpected installed Python sources or lookup tables")

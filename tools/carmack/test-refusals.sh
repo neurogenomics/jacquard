@@ -34,12 +34,14 @@ if "${runtime[@]}" "$id" -I - "$other" < tools/carmack/check_image.py >"$dir/mac
 fi
 grep -q 'runtime architecture differs' "$dir/machine.log"
 
-if "${runtime[@]}" -e CARMACK_NATIVE_PREPARE_BIN=0 "$id" -I - "$platform" \
-    < tools/carmack/check_image.py >"$dir/route.log" 2>&1; then
-    echo "Accepted a disabled native route" >&2
-    exit 1
-fi
-grep -q 'Unexpected native route for PREPARE_BIN' "$dir/route.log"
+for route in BIN UMI_BIN TARGET_BIN PREPARE_BIN; do
+    if "${runtime[@]}" -e "CARMACK_NATIVE_${route}=0" "$id" -I - "$platform" \
+        < tools/carmack/check_image.py >"$dir/route.log" 2>&1; then
+        echo "Accepted disabled native route $route" >&2
+        exit 1
+    fi
+    grep -Fxq "Unexpected native route for $route" "$dir/route.log"
+done
 
 # Keep the image labels intact but replace the installed package version.
 metadata=$("${runtime[@]}" "$id" -I -c '
@@ -47,7 +49,7 @@ from importlib.metadata import distribution
 d = distribution("carmack")
 print(next(d.locate_file(f) for f in d.files if str(f).endswith(".dist-info/METADATA")))
 ')
-printf 'Metadata-Version: 2.1\nName: carmack\nVersion: 0.0.0+a73c01f\n' >"$dir/old.metadata"
+printf 'Metadata-Version: 2.1\nName: carmack\nVersion: 0.0.0+6b2289e\n' >"$dir/old.metadata"
 if "${runtime[@]}" \
     --mount "type=bind,src=$dir/old.metadata,dst=$metadata,readonly" \
     "$id" -I - "$platform" < tools/carmack/check_image.py >"$dir/version.log" 2>&1; then
