@@ -5,6 +5,14 @@ dir=$(dirname "${1:?Supply the verified config}")
 cd "$(dirname "$0")/../.."
 id=$(cat "$dir/image")
 tag="jacquard-carmack:${id#sha256:}"
+platform=$(cat "$dir/platform")
+case "$platform" in
+    linux/arm64) other=linux/amd64 ;;
+    linux/amd64) other=linux/arm64 ;;
+    *) echo "Unexpected platform receipt" >&2; exit 1 ;;
+esac
+runtime=(docker run --rm -i --platform="$platform" --network none --pull=never --entrypoint python)
+
 if tools/carmack/compare-docker.sh "$tag" >"$dir/rejected" 2>"$dir/rejected.log"; then
     echo "Accepted an image tag instead of an ID" >&2
     exit 1
@@ -12,36 +20,57 @@ fi
 test ! -s "$dir/rejected"
 grep -q 'full local image ID' "$dir/rejected.log"
 
+# Refuse a mismatched request before launching tasks, and check the runtime
+# independently of the architecture advertised by the image.
+if tools/carmack/compare-docker.sh "$id" "$other" >"$dir/wrong.out" 2>"$dir/wrong.log"; then
+    echo "Accepted the wrong image platform" >&2
+    exit 1
+fi
+test ! -s "$dir/wrong.out"
+grep -q 'Requested platform differs' "$dir/wrong.log"
+if "${runtime[@]}" "$id" -I - "$other" < tools/carmack/check_image.py >"$dir/machine.log" 2>&1; then
+    echo "Accepted a mismatched runtime architecture" >&2
+    exit 1
+fi
+grep -q 'runtime architecture differs' "$dir/machine.log"
+
+if "${runtime[@]}" -e CARMACK_NATIVE_PREPARE_BIN=0 "$id" -I - "$platform" \
+    < tools/carmack/check_image.py >"$dir/route.log" 2>&1; then
+    echo "Accepted a disabled native route" >&2
+    exit 1
+fi
+grep -q 'Unexpected native route for PREPARE_BIN' "$dir/route.log"
+
 # Keep the image labels intact but replace the installed package version.
-metadata=$(docker run --rm --network none --pull=never --entrypoint python "$id" -I -c '
+metadata=$("${runtime[@]}" "$id" -I -c '
 from importlib.metadata import distribution
 d = distribution("carmack")
 print(next(d.locate_file(f) for f in d.files if str(f).endswith(".dist-info/METADATA")))
 ')
 printf 'Metadata-Version: 2.1\nName: carmack\nVersion: 0.0.0+a73c01f\n' >"$dir/old.metadata"
-if docker run --rm -i --pull=never --network none --entrypoint python \
+if "${runtime[@]}" \
     --mount "type=bind,src=$dir/old.metadata,dst=$metadata,readonly" \
-    "$id" -I - < tools/carmack/check_image.py >"$dir/version.log" 2>&1; then
+    "$id" -I - "$platform" < tools/carmack/check_image.py >"$dir/version.log" 2>&1; then
     echo "Accepted the previous installed Carmack version" >&2
     exit 1
 fi
 grep -q 'Unexpected Carmack package version' "$dir/version.log"
 
 # Simulate a different executable under the same path without modifying the image.
-if docker run --rm -i --pull=never --network none --entrypoint python \
+if "${runtime[@]}" \
     --mount "type=bind,src=$PWD/tools/carmack/guard/native,dst=/usr/local/bin/carmack-blood,readonly" \
-    "$id" -I - < tools/carmack/check_image.py >"$dir/replaced.log" 2>&1; then
+    "$id" -I - "$platform" < tools/carmack/check_image.py >"$dir/replaced.log" 2>&1; then
     echo "Accepted a different executable" >&2
     exit 1
 fi
 grep -q 'Unexpected Carmack executable' "$dir/replaced.log"
 
 # Test a substituted lookup table in a separate read-only mount.
-table=$(docker run --rm --network none --pull=never --entrypoint python "$id" -I -c \
+table=$("${runtime[@]}" "$id" -I -c \
     'import carmack, pathlib; print(next(pathlib.Path(carmack.__file__).parent.rglob("*.tsv")))')
-if docker run --rm -i --pull=never --network none --entrypoint python \
+if "${runtime[@]}" \
     --mount "type=bind,src=$dir/image,dst=$table,readonly" \
-    "$id" -I - < tools/carmack/check_image.py >"$dir/table.log" 2>&1; then
+    "$id" -I - "$platform" < tools/carmack/check_image.py >"$dir/table.log" 2>&1; then
     echo "Accepted a different lookup table" >&2
     exit 1
 fi
