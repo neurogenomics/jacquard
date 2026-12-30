@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROUTES = {
@@ -90,16 +91,22 @@ def compare(root, tag, platform):
     run_pair(root, tag, settings)
 
 
-def run_pair(root, tag, settings):
+def run_pair(root, tag, settings, *, abba=False):
     with Path("tests/data/samplesheet_test.csv").open() as handle:
         pair = next(csv.DictReader(handle))
     flow = root / "main.nf"
     flow.write_text(FLOW)
     results = []
-    for mode in ("python", "native"):
+    timings = []
+    passes = ["python", "native"]
+    if abba:
+        passes += ["native-repeat", "python-repeat"]
+    for mode in passes:
         config = root / (mode + ".config")
         trace = root / (mode + ".tsv")
-        config.write_text(settings(mode))
+        route = mode.split("-")[0]
+        config.write_text(settings(route))
+        start = time.perf_counter()
         subprocess.run(
             [
                 "nextflow",
@@ -119,10 +126,12 @@ def run_pair(root, tag, settings):
             check=True,
             stdout=sys.stderr,
         )
-        results.append(collect(trace, tag, mode == "native"))
-    if results[0] != results[1]:
+        timings.append((mode, time.perf_counter() - start))
+        results.append(collect(trace, tag, route == "native"))
+    if any(result != results[0] for result in results[1:]):
         raise SystemExit("Native outputs differ from the Python control")
     print("All four native commands ran and all 32 outputs match", file=sys.stderr)
+    return timings
 
 
 if __name__ == "__main__":

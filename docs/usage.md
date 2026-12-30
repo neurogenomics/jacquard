@@ -516,7 +516,7 @@ local work directories. They do not authenticate edited files or verify a produc
 
 ### Compare a local Carmack SIF
 
-On Linux amd64 with Apptainer 1.6.1, user bind mounts and Nextflow, use a trusted SIF
+On Linux amd64 with Python 3.10 or later, Apptainer 1.6.1, user bind mounts and Nextflow, use a trusted SIF
 converted from the Linux amd64 build above. Keep the SIF, checkout and work directory
 on storage visible to every worker under the same absolute paths. Use the same path
 character restrictions as for Docker. Run the comparison on a compute node with two
@@ -539,6 +539,11 @@ config=$(python3 tools/carmack/compare_apptainer.py "$image" "$sha")
 The command validates the installed sources, lookup tables, version, native routes and
 executable. It compares the four modules with the Python control on the public fixture
 using the output rules above. Each task checks the SIF and guard digests before launch.
+Add `--abba` to repeat in reverse order. This prints elapsed seconds per Nextflow invocation
+and each successive task's duration, realtime and peak RSS to stderr after all checks.
+The timing includes Nextflow startup and worker checksum reads. It excludes verification
+after each invocation. All passes must match the first Python result.
+
 The comparison publishes the config path only after four execution receipts and 32
 matching products. The checksum pass reads the entire SIF on each task and adds I/O.
 Keep the generated directory intact. This checks a trusted build for a developer
@@ -555,7 +560,9 @@ python3 tools/carmack/compare_apptainer.py "$image" "$sha" --export "$trace" "$c
 ```
 
 The separate `jacquard-carmack-sif-<trace SHA-256>.json` contains the SIF digest, revision,
-trace digest and completed task receipts. Keep it with the original trace. It is separate
+trace digest and completed task receipts. Each SIF task key is the lowercase SHA-256 of
+the Docker section's task key, a tab and the SIF digest, all in ASCII. The config also
+records the Carmack source revision. Keep it with the original trace. It is separate
 from Docker receipts and excludes cached tasks. Missing markers, unsupported launchers,
 changed guards and existing receipts stop export. Keep the inputs, work files and trace
 private.

@@ -63,6 +63,8 @@ jobs:
           image="$PWD/work/runtime.sif"
           apptainer build --disable-cache "$image" "docker-archive:$PWD/work/runtime.tar"
           sha=$(sha256sum "$image" | cut -d' ' -f1)
-          config=$(python3 tools/carmack/compare_apptainer.py "$image" "$sha")
+          config=$(python3 tools/carmack/compare_apptainer.py "$image" "$sha" --abba)
           test -s "$config"
-          test -s "$(dirname "$config")"/jacquard-carmack-sif-*.json
+          receipts=("$(dirname "$config")"/jacquard-carmack-sif-*.json)
+          test "${#receipts[@]}" = 2
+          for receipt in "${receipts[@]}"; do test -s "$receipt"; done

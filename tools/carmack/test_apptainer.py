@@ -53,6 +53,9 @@ class ApptainerTests(unittest.TestCase):
         self.assertEqual(doc["trace_sha256"], digest)
         self.assertEqual(doc["sif_sha256"], self.sha)
         self.assertEqual(doc["receipts"][0]["command"], "extract-umis")
+        trace_key = hashlib.sha256(f"{digest}\t19\tab/123456".encode()).hexdigest()
+        key = hashlib.sha256(f"{trace_key}\t{self.sha}".encode()).hexdigest()
+        self.assertEqual(doc["receipts"][0]["task_key"], key)
         with self.assertRaises(FileExistsError):
             self.export()
 
@@ -79,6 +82,9 @@ class ApptainerTests(unittest.TestCase):
             self.line.replace(str(self.image), "/other.sif"),
             self.line.replace("nxf_trace", "other"),
             self.line.replace(":ro", ":rw"),
+            self.line.replace("--pid", "--pid --bind /other:/usr/local/bin"),
+            self.line.replace("--pid", "--pid -B /opt/conda"),
+            self.line.replace("--pid", "--pid -B /other/../usr"),
             self.line.replace("apptainer exec", "docker run"),
             self.line.replace(self.f.name, "other"),
         ):
@@ -88,6 +94,10 @@ class ApptainerTests(unittest.TestCase):
 
     def test_reject_stale_marker(self):
         os.utime(self.f.marker, (1, 1))
+        self.reject()
+
+    def test_reject_different_revision(self):
+        self.f.config.write_text(self.f.config.read_text().replace(sif.REVISION, "b" * 40))
         self.reject()
 
     def test_reject_mixed_config(self):
