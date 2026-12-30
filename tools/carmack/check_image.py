@@ -21,8 +21,8 @@ for suffix in ("BIN", "UMI_BIN", "TARGET_BIN", "PREPARE_BIN"):
 
 root = Path(carmack.__file__).parent
 digest = hashlib.sha256()
-for path in sorted(root.rglob("*.py")):
+for path in sorted([*root.rglob("*.py"), *root.rglob("*.tsv")]):
     digest.update(str(path.relative_to(root)).encode() + b"\0")
     digest.update(hashlib.sha256(path.read_bytes()).digest())
-if digest.hexdigest() != "d5b0799e373a7137db019b80d54b55283e4762e72ea4658ce26b541eb7c6d523":
-    raise SystemExit("Unexpected installed Python sources")
+if digest.hexdigest() != "f0a43a68530e0ebbf1ebb22d528db119088acfcbaacd3d451bff33deed3598cd":
+    raise SystemExit("Unexpected installed Python sources or lookup tables")

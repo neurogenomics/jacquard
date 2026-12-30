@@ -397,7 +397,7 @@ tools/carmack/test-refusals.sh "$config"
 
 For an existing trusted build, pass the full local image ID from its build receipt directly
 to `tools/carmack/compare-docker.sh`. The comparison checks the labels, installed Python
-sources, version, native executable digest and configured routes. Compiler changes can change
+sources, lookup tables, version, native executable digest and configured routes. Compiler changes can change
 the binary digest. Review and verify a new build independently before updating the checks.
 
 The command runs the four read preparation modules on the first pair in the public test sheet,

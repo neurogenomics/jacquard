@@ -21,6 +21,17 @@ if docker run --rm -i --pull=never --network none --entrypoint python \
 fi
 grep -q 'Unexpected Carmack executable' "$dir/replaced.log"
 
+# Test a substituted lookup table in a separate read-only mount.
+table=$(docker run --rm --network none --pull=never --entrypoint python "$id" -I -c \
+    'import carmack, pathlib; print(next(pathlib.Path(carmack.__file__).parent.rglob("*.tsv")))')
+if docker run --rm -i --pull=never --network none --entrypoint python \
+    --mount "type=bind,src=$dir/image,dst=$table,readonly" \
+    "$id" -I - < tools/carmack/check_image.py >"$dir/table.log" 2>&1; then
+    echo "Accepted a different lookup table" >&2
+    exit 1
+fi
+grep -q 'Unexpected installed Python sources or lookup tables' "$dir/table.log"
+
 # Equal Python outputs alone must not qualify a run as native.
 cd tools/carmack
 python3 - "$dir/python.tsv" "$tag" <<'PY'
