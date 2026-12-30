@@ -63,3 +63,10 @@ Run `tools/bowtie2/build-docker.sh` to build and test the optional alignment ima
 prints a local Nextflow config path on success. Keep the generated files under `work/` out of
 Git. Test both index widths and check the BAM program header before comparing alignment outputs.
 The module pin remains the production reference. See `docs/usage.md`.
+
+## Local Carmack comparison
+
+`tools/carmack/compare-docker.sh` takes an explicit local image ID and checks four real modules
+against Python before printing a developer config. Run `tools/carmack/test-refusals.sh` on that
+config as well. Keep the build and generated files under `work/`. This comparison does not move
+the published Carmack pin or change workflow defaults. See `docs/usage.md`.

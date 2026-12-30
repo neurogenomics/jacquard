@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# The module also requests a version after processing the reads.
+set -euo pipefail
+cli() {
+    /opt/conda/bin/python -I -c 'import sys; from carmack.__main__ import run_carmack; sys.argv[0]="carmack"; sys.exit(run_carmack())' "$@"
+}
+if [[ $1 == --version ]]; then cli "$@"; exit; fi
+[[ $1 == --hide-progress ]] || exit 1
+expected=$2
+export CARMACK_RECEIPT
+CARMACK_RECEIPT=$(mktemp)
+trap 'rm -f "$CARMACK_RECEIPT"' EXIT
+export CARMACK_NATIVE_BIN=/opt/check/native
+export CARMACK_NATIVE_UMI_BIN=/opt/check/native
+export CARMACK_NATIVE_TARGET_BIN=/opt/check/native
+export CARMACK_NATIVE_PREPARE_BIN=/opt/check/native
+cli "$@"
+if [[ $(cat "$CARMACK_RECEIPT") != "$expected" ]]; then
+    echo "Missing successful native execution for $expected" >&2
+    exit 1
+fi
+cp "$CARMACK_RECEIPT" .carmack-executed

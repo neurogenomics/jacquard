@@ -370,3 +370,43 @@ Check the BAM program header as well as the trace. The selected aligner should r
 `/opt/align-a1a9401/`. A container may put its original conda tools first on the search path.
 The version string alone cannot identify a source revision. Check real inputs, downstream
 deduplication and total workflow time before selecting a build for production.
+
+## Compare local Carmack read preparation
+
+For a developer comparison on Linux arm64 Docker, use a trusted local runtime built from
+[Carmack a73c01f](https://github.com/neurogenomics/carmack/commit/a73c01f3427c7f0dfd7d8cf6f0968f43134e01b7).
+This is an experimental build. The published image and submodule remain the pipeline defaults.
+You need Bash, Git, Python 3, Nextflow and local Docker. Use a checkout path containing only
+letters, digits, slashes, dots, underscores and hyphens. The build needs network access for
+dependencies. From the Jacquard root, with a separate Carmack checkout containing that commit:
+
+```bash
+set -euo pipefail
+rev=a73c01f3427c7f0dfd7d8cf6f0968f43134e01b7
+mkdir -p work
+build=$(mktemp -d "$PWD/work/runtime.XXXXXXXX")
+mkdir "$build/src"
+git -C /path/to/carmack archive "$rev" | tar xf - -C "$build/src"
+docker build --platform linux/arm64 --target runtime --build-arg CARMACK_VERSION=0.0.0+a73c01f \
+    --label "org.opencontainers.image.revision=$rev" \
+    --label org.opencontainers.image.version=0.0.0+a73c01f \
+    --iidfile "$build/image.id" "$build/src"
+config=$(tools/carmack/compare-docker.sh "$(cat "$build/image.id")")
+tools/carmack/test-refusals.sh "$config"
+```
+
+For an existing trusted build, pass the full local image ID from its build receipt directly
+to `tools/carmack/compare-docker.sh`. The comparison checks the labels, installed Python
+sources, lookup tables, version, native executable digest and configured routes. Compiler changes can change
+the binary digest. Review and verify a new build independently before updating the checks.
+
+The command runs the four read preparation modules on the first pair in the public test sheet,
+first with native execution disabled and then with a required native command per task. It
+compares 32 files after decompressing gzip, sorting JSON keys and omitting generation times.
+The comparison rejects an unsupported native route or a request for Python replay.
+Only a successful check prints a config path. Keep the adjacent guard scripts in place.
+
+Pass `-c "$config"` to a fresh local Nextflow Docker comparison to apply the checked image to
+barcode extraction, UMI extraction, target assignment and paired preparation only. This config
+replaces any custom container options and before-script hooks on those tasks. It needs the
+same local Docker daemon, invoking user and absolute paths. Omit it to restore the published configuration.

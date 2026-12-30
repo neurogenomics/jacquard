@@ -1,0 +1,41 @@
+name: Local Carmack comparison
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/carmack-comparison.yml"
+      - "tools/carmack/**"
+      - "modules/local/carmack/**"
+      - "tests/data/samplesheet_test.csv"
+
+permissions:
+  contents: read
+
+jobs:
+  comparison:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: neurogenomics/carmack
+          ref: a73c01f3427c7f0dfd7d8cf6f0968f43134e01b7
+          path: work/source
+          persist-credentials: false
+      - uses: nf-core/setup-nextflow@893c28b667aedeba26e37f296d260ccc5bc4d914
+        with:
+          version: "25.10.4"
+      - name: Build a local test image and check the four modules
+        run: |
+          set -euo pipefail
+          rev=$(git -C work/source rev-parse HEAD)
+          version="0.0.0+${rev:0:7}"
+          docker build --target runtime --build-arg "CARMACK_VERSION=$version" \
+              --label "org.opencontainers.image.revision=$rev" \
+              --label "org.opencontainers.image.version=$version" \
+              --iidfile work/runtime.id work/source
+          config=$(tools/carmack/compare-docker.sh "$(cat work/runtime.id)")
+          test -s "$config"
+          tools/carmack/test-refusals.sh "$config"
