@@ -8,6 +8,7 @@ import gzip
 import importlib.util
 import os
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -161,3 +162,19 @@ def test_native_checks_decompressor_exit_after_last_match(tmp_path, native):
     with pytest.raises(ValueError, match="gzip"):
         resync_barcodes.resync_native(reads, barcodes, output, native)
     assert not output.exists()
+
+
+def test_native_compresses_selected_records_at_level_three(tmp_path, native):
+    names = [f"read-{i}" for i in range(512)]
+    reads = write_fastq(tmp_path / "reads.gz", cdna_records(names[::2]))
+    records = [(name, BARCODE) for name in names]
+    barcodes = write_fastq(tmp_path / "barcodes.gz", records)
+    selected = write_fastq(tmp_path / "selected.gz", records[::2])
+    payload = gzip.decompress(selected.read_bytes())
+    reference = subprocess.run(["gzip", "-n", "-3", "-c"], input=payload, capture_output=True, check=True)
+    output = tmp_path / "out.gz"
+
+    resync_barcodes.resync_native(reads, barcodes, output, native)
+
+    assert gzip.decompress(output.read_bytes()) == payload
+    assert output.read_bytes() == reference.stdout

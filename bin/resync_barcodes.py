@@ -75,7 +75,7 @@ def resync_native(reads: Path, barcodes: Path, destination: Path, binary: Path) 
             staged.open("wb") as out,
             subprocess.Popen(["gzip", "-dc"], stdin=r, stdout=subprocess.PIPE) as left,
             subprocess.Popen(["gzip", "-dc"], stdin=b, stdout=subprocess.PIPE) as right,
-            subprocess.Popen(["gzip", "-n", "-6", "-c"], stdin=subprocess.PIPE, stdout=out) as writer,
+            subprocess.Popen(["gzip", "-n", "-3", "-c"], stdin=subprocess.PIPE, stdout=out) as writer,
         ):
             fds = (left.stdout.fileno(), right.stdout.fileno())
             subprocess.run([binary.resolve(), *(f"/dev/fd/{fd}" for fd in fds)], pass_fds=fds, stdout=writer.stdin, check=True)
