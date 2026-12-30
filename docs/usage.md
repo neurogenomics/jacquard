@@ -376,34 +376,40 @@ deduplication and total workflow time before selecting a build for production.
 
 ## Compare local Carmack read preparation
 
-For a developer comparison on Linux arm64 Docker, use a trusted local runtime built from
+For a developer comparison on Linux amd64 or arm64 Docker, use a trusted local runtime built from
 [Carmack 6b2289e](https://github.com/neurogenomics/carmack/commit/6b2289efe8cfef2a04a75d07807ac7aca8f816c2).
 This experimental reader rejects malformed FASTQ records, including a missing final quality
 line. Regenerate the config for this build. Existing configs still select their original image.
 The published image and submodule remain the pipeline defaults.
 You need Bash, Git, Python 3, Nextflow and local Docker. Use a checkout path containing only
 letters, digits, slashes, dots, underscores and hyphens. The build needs network access for
-dependencies. From the Jacquard root, with a separate Carmack checkout containing that commit:
+dependencies. Choose `linux/amd64` or `linux/arm64` to match the intended deployment.
+Running a different architecture locally requires Docker emulation. Use emulated runs for
+output checks only. From the Jacquard root, with a separate Carmack checkout containing that commit:
 
 ```bash
 set -euo pipefail
+platform=linux/amd64
 rev=6b2289efe8cfef2a04a75d07807ac7aca8f816c2
 mkdir -p work
 build=$(mktemp -d "$PWD/work/runtime.XXXXXXXX")
 mkdir "$build/src"
 git -C /path/to/carmack archive "$rev" | tar xf - -C "$build/src"
-docker build --platform linux/arm64 --target runtime --build-arg CARMACK_VERSION=0.0.0+6b2289e \
+docker build --platform "$platform" --target runtime --build-arg CARMACK_VERSION=0.0.0+6b2289e \
     --label "org.opencontainers.image.revision=$rev" \
     --label org.opencontainers.image.version=0.0.0+6b2289e \
     --iidfile "$build/image.id" "$build/src"
-config=$(tools/carmack/compare-docker.sh "$(cat "$build/image.id")")
+config=$(tools/carmack/compare-docker.sh "$(cat "$build/image.id")" "$platform")
 tools/carmack/test-refusals.sh "$config"
 ```
 
 For an existing trusted build, pass the full local image ID from its build receipt directly
-to `tools/carmack/compare-docker.sh`. The comparison checks the labels, installed Python
-sources, lookup tables, version, native executable digest and configured routes. Compiler changes can change
-the binary digest. Review and verify a new build independently before updating the checks.
+to `tools/carmack/compare-docker.sh`. The optional second argument requires a specific platform.
+The script reads the platform from the local image and verifies the running architecture,
+the executable digest for that architecture, image labels, installed Python sources, lookup
+tables, package version and configured routes. It records the platform beside the config and
+uses it for both runs. Compiler changes can change the binary digest. Review and verify a
+new build independently before updating the checks.
 
 The command runs the four read preparation modules on the first pair in the public test sheet,
 first with native execution disabled and then with a required native command per task. It
