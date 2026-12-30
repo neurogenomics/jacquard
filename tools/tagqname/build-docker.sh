@@ -12,7 +12,7 @@ base=standalone
 if [[ $# == 1 ]]; then
     # Inherit the workflow runtime's exact HTSlib and compression libraries.
     [[ "$1" =~ ^sha256:[0-9a-f]{64}$ ]]
-    test "$(docker image inspect --format '{{.Id}}' "$1")" = "$1"
+    docker image inspect "$1" >/dev/null
     base="127.0.0.1/jacquard-tagqname-base:${1#sha256:}"
     docker tag "$1" "$base"
 fi
@@ -21,14 +21,14 @@ id=$(cat "$tmp/image")
 [[ "$id" =~ ^sha256:[0-9a-f]{64}$ ]]
 tag="127.0.0.1/jacquard-tagqname:${id#sha256:}"
 if [[ $# == 1 ]]; then
-    test "$(docker image inspect --format '{{.Id}}' "$base")" = "$1"
-    docker image inspect "$1" "$id" | python3 -c '
+    docker image inspect "$base" "$id" | python3 -c '
 import json, sys
 base, result = json.load(sys.stdin)
-if (base["RootFS"]["Layers"] != result["RootFS"]["Layers"][:-1]
+if (base["Id"] != sys.argv[1]
+        or base["RootFS"]["Layers"] != result["RootFS"]["Layers"][:-1]
         or base["Architecture"] != result["Architecture"]):
     raise SystemExit("Unexpected image parent or architecture")
-'
+' "$1"
 fi
 docker tag "$id" "$tag"
 cat > "$tmp/trial.config" <<CONFIG
