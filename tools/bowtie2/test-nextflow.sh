@@ -14,8 +14,9 @@ docker run --platform linux/amd64 --rm --network none --user "$(id -u):$(id -g)"
     bowtie2-build --quiet --large-index ref.fa l/ref'
 cat > "$root/main.nf" <<'NF'
 include { BOWTIE2_ALIGN } from '../../modules/nf-core/bowtie2/align/main'
+params.fixture = "mate"
 workflow {
-    reads = [1, 2].collect { file("${projectDir}/mate${it}.fq.gz", checkIfExists: true) }
+    reads = [1, 2].collect { file("${projectDir}/${params.fixture}${it}.fq.gz", checkIfExists: true) }
     indexes = channel.of('s', 'l').map { kind -> tuple([id: kind], file("${projectDir}/${kind}")) }
     BOWTIE2_ALIGN(
         channel.value(tuple([id: 'check', single_end: false], reads)),
@@ -36,6 +37,8 @@ docker.enabled=true
 docker.registry='quay.io'
 docker.runOptions='--network none'
 process {
+    shell=['bash', '-C', '-e', '-u', '-o', 'pipefail']
+    publishDir=[path: '$prefix-published', mode: 'copy', pattern: '*.bam']
     cpus=2
     containerOptions='--platform linux/amd64'
     ext.prefix={ meta2.id }
@@ -51,6 +54,7 @@ CFG
             files=("$prefix"/*/*/"$kind.bam")
             test "${#files[@]}" -eq 1 && test -s "${files[0]}" || exit 1
             bam=${files[0]}
+            test -s "$prefix-published/$kind.bam"
             out="$prefix-$kind"
             docker run --platform linux/amd64 --rm --network none --user "$(id -u):$(id -g)" \
                 -v "$bam:/input.bam:ro" --entrypoint samtools "$stock" view -h --no-PG /input.bam > "$out.sam"
@@ -63,6 +67,7 @@ CFG
             grep -v '^@PG' "$out.sam" > "$out.records"
             cp "${bam%.bam}.bowtie2.log" "$out.log"
             if [[ $build == candidate ]]; then
+                grep '^@PG' "$out.sam" | grep -F "$executable-$kind " | grep -E -- '-1 /proc/self/fd/[0-9]+ -2 /proc/self/fd/[0-9]+' >/dev/null
                 cmp "$root/stock-$mode-$kind.records" "$out.records"
                 cmp "$root/stock-$mode-$kind.log" "$out.log"
             fi
@@ -78,7 +83,26 @@ CFG
         done
     done
 done
+# A late CRC failure can leave a readable BAM in task scratch. The shell
+# must propagate the upstream failure through SAMtools before publication.
+bad="$root/damaged"
+cat > "$bad.config" <<CFG
+includeConfig '$root/candidate-filtered.config'
+process.publishDir=[path: '$bad-published', mode: 'copy', pattern: '*.bam']
+CFG
+if nextflow -C "$bad.config" run "$root/main.nf" -work-dir "$bad" --fixture damaged > "$bad.log" 2>&1; then
+    echo "Damaged paired input unexpectedly succeeded" >&2
+    exit 1
+fi
+grep -F 'paired gzip comparison failed' "$bad"/*/*/.command.err >/dev/null
+if compgen -G "$bad-published/*.bam" > /dev/null; then
+    echo "A failed alignment published a BAM" >&2
+    exit 1
+fi
 if [[ -n ${2:-} ]]; then
+    docker run --rm --pull=never --platform linux/amd64 --network none --user "$(id -u):$(id -g)" \
+        -v "$root:/test:ro" -v "$PWD/tools/bowtie2:/tests:ro" -w /test \
+        --entrypoint /opt/conda/bin/python3 "$2" -B /tests/test-dispatch.py
     for build in stock candidate; do
         image=$stock
         if [[ $build == candidate ]]; then image=$2; fi

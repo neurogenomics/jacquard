@@ -398,6 +398,16 @@ records and the alignment summary against the normal Docker module. A separate l
 test checks a soft-clipped alignment. The script prints a config path only when the checks pass.
 The source, build products and test runs stay under `work/`.
 
+For paired reads this image accepts one regular `.gz` file per mate, including concatenated
+gzip members. Each file must contain nonempty four-line FASTQ records with matching sequence
+and quality lengths and a final newline. The comparison streams each mate through GNU gzip,
+checks the record framing and equal mate counts, and waits for both decoders. A checksum
+failure can arrive after Bowtie2 has already emitted alignments. Keep the pipeline's Bash
+`pipefail` setting so that a failed task cannot publish its partial BAM. Discard any output
+in a failed task directory. A complete lane lost from both files still needs an independent
+input digest or expected read count to detect it. Single-end and version calls use the
+original launcher directly.
+
 To compare the candidate with the standard image, add `-c "$config"` before `run` in the same
 Docker invocation. Use separate work and results directories for each run. The config selects
 only `BOWTIE2_ALIGN` and replaces its `beforeScript` and `containerOptions`. The task
@@ -408,7 +418,9 @@ older configs before use. Omit the config to restore the normal image.
 
 Check the BAM program header as well as the trace. The selected aligner should run from
 `/opt/align-a1a9401/`. A container may put its original conda tools first on the search path.
-The version string alone cannot identify a source revision. Check real inputs, downstream
+For paired tasks expect `-1` and `-2` to point to `/proc/self/fd/` streams in the BAM program
+header. Input filenames remain in the Nextflow task command. The version string alone
+cannot identify a source revision. Check real inputs, downstream
 deduplication and total workflow time before selecting a build for production.
 
 ## Compare local Carmack read preparation

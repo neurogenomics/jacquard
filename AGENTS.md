@@ -79,6 +79,7 @@ the Python comparison. Keep the native switch explicit and the production module
 Run `tools/bowtie2/build-docker.sh` to build and test the optional alignment image. The builder
 prints a local Nextflow config path on success. Keep the generated files under `work/` out of
 Git. Test both index widths and check the BAM program header before comparing alignment outputs.
+Check paired gzip producer failures in the image and verify a failed task publishes no BAM.
 The module pin remains the production reference. See `docs/usage.md`.
 
 ## Local Carmack comparison
