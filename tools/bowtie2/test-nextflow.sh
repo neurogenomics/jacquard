@@ -33,6 +33,7 @@ for build in stock candidate; do
         prefix="$root/$build-$mode"
         cat > "$prefix.config" <<CFG
 docker.enabled=true
+docker.registry='quay.io'
 docker.runOptions='--network none'
 process {
     cpus=2
@@ -81,7 +82,7 @@ if [[ -n ${2:-} ]]; then
     for build in stock candidate; do
         image=$stock
         if [[ $build == candidate ]]; then image=$2; fi
-        docker run --rm --platform linux/amd64 --network none --user "$(id -u):$(id -g)" \
+        docker run --rm --pull=never --platform linux/amd64 --network none --user "$(id -u):$(id -g)" \
             -v "$root:/test:ro" -w /test --entrypoint /opt/conda/bin/bowtie2 "$image" \
             --local -x s/ref -U clip.fq --no-hd > "$root/$build.clip.sam"
         awk -F '\t' 'END {exit !(NR==1 && $4==1501 && $6=="59S78M")}' "$root/$build.clip.sam"

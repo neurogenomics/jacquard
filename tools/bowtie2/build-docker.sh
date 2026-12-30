@@ -22,15 +22,17 @@ cp tools/bowtie2/{Dockerfile,dispatch} "$tmp/dist/"
 docker build --platform linux/amd64 --network none --iidfile "$tmp/image" "$tmp/dist" >&2
 id=$(cat "$tmp/image")
 [[ "$id" =~ ^sha256:[0-9a-f]{64}$ ]]
-tag="jacquard-bowtie2-a1a9401:${id#sha256:}"
+tag="127.0.0.1/jacquard-bowtie2-a1a9401:${id#sha256:}"
 docker tag "$id" "$tag"
 cat > "$tmp/trial.config" <<CONFIG
 process {
     withName: 'BOWTIE2_ALIGN' {
         container = '$tag'
-        containerOptions = '--platform linux/amd64'
+        beforeScript = 'test "\$(docker image ls --no-trunc --quiet $tag)" = "$id"'
+        containerOptions = '--pull=never --platform linux/amd64'
     }
 }
 CONFIG
 tools/bowtie2/test-nextflow.sh "$tmp/trial.config" "$tag" >&2
+test "$(docker image ls --no-trunc --quiet "$tag")" = "$id"
 printf '%s\n' "$tmp/trial.config"

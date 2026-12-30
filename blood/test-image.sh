@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 image=${1:?Supply the image built by build-docker.sh}
-docker run --rm --network none --cpus=1 --user "$(id -u):$(id -g)" \
+docker run --rm --pull=never --network none --cpus=1 --user "$(id -u):$(id -g)" \
     -v "$PWD/bin/resync_barcodes.py:/usr/local/bin/resync_barcodes.py:ro" \
     -v "$PWD/tests/data:/fixtures:ro" "$image" bash -euo pipefail -c '
     ps --version >/dev/null
