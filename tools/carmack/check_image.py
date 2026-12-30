@@ -2,18 +2,28 @@
 
 import hashlib
 import os
+import platform
+import sys
 from importlib.metadata import version
 from pathlib import Path
 
 import carmack
 
+runtimes = {
+    "linux/arm64": ("aarch64", "05600f9235001ea0a6cea3dd1d13ac5b1d940bb37d57cf0fe7482eed21ae8f13"),
+    "linux/amd64": ("x86_64", "bc30694e67f3f4f42bb6fd129cf1a7c2e7a75faf41b4f567c05f9c51d40d283f"),
+}
+if len(sys.argv) != 2 or sys.argv[1] not in runtimes:
+    raise SystemExit("Expected a supported Linux image platform")
+machine, executable_digest = runtimes[sys.argv[1]]
+if sys.platform != "linux" or platform.machine() != machine:
+    raise SystemExit("Carmack runtime architecture differs from the image platform")
+
 if version("carmack") != "0.0.0+6b2289e":
     raise SystemExit("Unexpected Carmack package version")
 
 binary = Path("/usr/local/bin/carmack-blood")
-if not os.access(binary, os.X_OK) or hashlib.sha256(binary.read_bytes()).hexdigest() != (
-    "05600f9235001ea0a6cea3dd1d13ac5b1d940bb37d57cf0fe7482eed21ae8f13"
-):
+if not os.access(binary, os.X_OK) or hashlib.sha256(binary.read_bytes()).hexdigest() != executable_digest:
     raise SystemExit("Unexpected Carmack executable")
 for suffix in ("BIN", "UMI_BIN", "TARGET_BIN", "PREPARE_BIN"):
     if os.environ.get("CARMACK_NATIVE_" + suffix) != str(binary):

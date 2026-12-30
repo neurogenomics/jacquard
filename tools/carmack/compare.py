@@ -76,7 +76,7 @@ def collect(trace, tag, native):
     return outputs
 
 
-def compare(root, tag):
+def compare(root, tag, platform):
     with Path("tests/data/samplesheet_test.csv").open() as handle:
         pair = next(csv.DictReader(handle))
     flow = root / "main.nf"
@@ -88,7 +88,7 @@ def compare(root, tag):
         extra = "includeConfig 'check.config'\n"
         if mode == "python":
             disabled = " ".join(f"-e CARMACK_NATIVE_{name}=0" for name in ("BIN", "UMI_BIN", "TARGET_BIN", "PREPARE_BIN"))
-            extra = f"process {{\nwithName: 'CARMACK_.*' {{\ncontainer='{tag}'\ncontainerOptions='--pull=never --user {os.getuid()}:{os.getgid()} -e XDG_CACHE_HOME=/tmp/cache -e MPLCONFIGDIR=/tmp/mpl {disabled}'\n}}\n}}\n"
+            extra = f"process {{\nwithName: 'CARMACK_.*' {{\ncontainer='{tag}'\ncontainerOptions='--pull=never --platform={platform} --user {os.getuid()}:{os.getgid()} -e XDG_CACHE_HOME=/tmp/cache -e MPLCONFIGDIR=/tmp/mpl {disabled}'\n}}\n}}\n"
         config.write_text(COMMON + extra)
         subprocess.run(
             [
@@ -115,4 +115,4 @@ def compare(root, tag):
 
 
 if __name__ == "__main__":
-    compare(Path(sys.argv[1]), sys.argv[2])
+    compare(Path(sys.argv[1]), sys.argv[2], sys.argv[3])
