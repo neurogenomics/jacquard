@@ -74,3 +74,9 @@ the executable for each architecture and the shared source tree. Test rejection 
 previous version and a mismatched platform. Keep generated files under `work/`.
 This comparison does not move the published Carmack pin or change workflow defaults.
 See `docs/usage.md`.
+
+## Local execution receipts
+
+Keep the Carmack receipt export optional. Run `python3 -B tools/carmack/test_export_receipts.py`
+and the comparison refusal checks on both platforms. Retain trace byte identity, scoped task
+checks and rejection of Python-only controls. Do not commit receipts, traces or work directories.

@@ -35,7 +35,8 @@ COMMON = """
 docker.enabled=true
 docker.runOptions='--network none -e MPLBACKEND=Agg -e OPENBLAS_NUM_THREADS=1 -e PYTHONHASHSEED=0'
 process.cpus=2
-trace.fields='name,status,container,exit,workdir'
+trace.raw=false
+trace.fields='task_id,hash,name,status,container,exit,submit,start,complete,duration,realtime,%cpu,cpus,peak_rss,workdir'
 """
 
 

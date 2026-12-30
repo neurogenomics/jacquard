@@ -1,0 +1,154 @@
+"""Export native execution evidence for a local, guarded Carmack comparison."""
+
+import argparse
+import csv
+import hashlib
+import io
+import json
+import os
+import re
+import shlex
+import subprocess
+import tempfile
+from pathlib import Path
+
+from compare import ROUTES
+
+REVISION = "6b2289efe8cfef2a04a75d07807ac7aca8f816c2"
+REQUIRED = {"task_id", "hash", "name", "status", "exit", "container", "workdir", "submit"}
+
+
+class InvalidReceipt(Exception):
+    """Only fixed messages belong here. The trace and local paths stay private."""
+
+
+def require(ok, message):
+    if not ok:
+        raise InvalidReceipt(message)
+
+
+def read(path):
+    require(path.is_file() and not path.is_symlink(), "Missing or linked evidence file")
+    return path.read_bytes()
+
+
+def check_image(tag, image, platform):
+    raw = subprocess.check_output(["docker", "image", "inspect", tag], stderr=subprocess.DEVNULL)
+    (info,) = json.loads(raw)
+    labels = info["Config"]["Labels"]
+    require(
+        info["Id"] == image
+        and info["Os"] + "/" + info["Architecture"] == platform
+        and labels["org.opencontainers.image.revision"] == REVISION
+        and labels["org.opencontainers.image.version"] == "0.0.0+6b2289e",
+        "Unexpected local image",
+    )
+
+
+def verify_task(row, root, command, guard, tag, image, platform):
+    folder = Path(row["workdir"])
+    require(
+        folder.parent.parent == root
+        and folder.resolve(strict=True) == folder
+        and re.fullmatch("[0-9a-f]{2}", folder.parent.name)
+        and re.fullmatch("[0-9a-f]{30}", folder.name)
+        and row["hash"] == folder.parent.name + "/" + folder.name[:6],
+        "Task directory does not match trace hash",
+    )
+    script = folder / ".command.sh"
+    launcher = folder / ".command.run"
+    marker = folder / ".carmack-executed"
+    exitcode = folder / ".exitcode"
+    require(
+        read(exitcode).strip() == b"0"
+        and read(marker) == (command + "\n").encode()
+        and script.stat().st_mtime_ns <= marker.stat().st_mtime_ns <= exitcode.stat().st_mtime_ns,
+        "Missing, stale or conflicting native execution",
+    )
+    calls = re.findall(r"^carmack --hide-progress (\S+)", read(script).decode(), re.MULTILINE)
+    require(calls == [command], "Unexpected Carmack command")
+    lines = [line.strip() for line in read(launcher).decode().splitlines()]
+    runs = [shlex.split(line) for line in lines if line.startswith("docker run ")]
+    require(len(runs) == 1, "Expected one local Docker invocation")
+    args = runs[0]
+    mounts = [args[i + 1] for i, a in enumerate(args[:-1]) if a == "--mount"]
+    require(
+        any(f"### name: {q}{row['name']}{q}" in lines for q in ("'", '"'))
+        and f'test "$(docker image ls --no-trunc --quiet {tag})" = "{image}"' in lines
+        and "--pull=never" in args
+        and "--platform=" + platform in args
+        and f"type=bind,src={guard},dst=/opt/check,readonly" in mounts
+        and f"type=bind,src={guard}/carmack,dst=/opt/conda/bin/carmack,readonly" in mounts
+        and args[-4:] == [tag, "/bin/bash", str(launcher), "nxf_trace"],
+        "Missing guarded Docker invocation",
+    )
+
+
+def export(trace, config, work_root):
+    root = work_root.resolve(strict=True)
+    trial = config.parent.resolve(strict=True)
+    guard = trial / "guard"
+    image = read(trial / "image").decode().strip()
+    platform = read(trial / "platform").decode().strip()
+    require(re.fullmatch("sha256:[0-9a-f]{64}", image) and platform in ("linux/amd64", "linux/arm64"), "Invalid local image receipt")
+    tag = "jacquard-carmack:" + image.split(":")[1]
+    require(
+        config.name == "verified.config" and tag.encode() in read(config) and guard.resolve(strict=True) == guard,
+        "Expected verified comparison config",
+    )
+    for file in ("native", "carmack"):
+        require(read(guard / file) == read(Path(__file__).parent / "guard" / file), "Guard changed")
+
+    raw = read(trace)
+    digest = hashlib.sha256(raw).hexdigest()
+    rows = csv.DictReader(io.StringIO(raw.decode()), delimiter="\t", strict=True)
+    headers = rows.fieldnames or []
+    require(REQUIRED.issubset(headers) and len(set(headers)) == len(headers), "Invalid trace header")
+    receipts = []
+    seen_ids, seen_hashes = set(), set()
+    for row in rows:
+        require(None not in row and None not in row.values(), "Incomplete trace")
+        tid, task_hash = row["task_id"], row["hash"]
+        require(re.fullmatch("[1-9][0-9]*", tid) and tid not in seen_ids, "Invalid or ambiguous task identity")
+        seen_ids.add(tid)
+        process = row["name"].split(" (", 1)[0].split(":")[-1]
+        if process not in ROUTES or row["status"] != "COMPLETED":
+            continue
+        require(row["exit"] == "0" and row["container"] == tag, "Unexpected task exit or image")
+        require(row["submit"].strip() not in ("", "-") and task_hash not in seen_hashes, "Missing submit or duplicate task hash")
+        seen_hashes.add(task_hash)
+        command = ROUTES[process]
+        verify_task(row, root, command, guard, tag, image, platform)
+        key = hashlib.sha256(f"{digest}\t{tid}\t{task_hash}".encode()).hexdigest()
+        receipts.append({"task_key": key, "process": process, "command": command})
+    require(receipts, "No completed guarded tasks")
+    check_image(tag, image, platform)
+    require(read(trace) == raw, "Trace changed during verification")
+    data = {"schema": "jacquard-carmack-receipts/v1", "trace_sha256": digest, "image_id": image, "revision": REVISION, "receipts": receipts}
+    target = trace.with_name(f"jacquard-carmack-{digest}.json")
+    with tempfile.NamedTemporaryFile(dir=trace.parent) as tmp:
+        tmp.write((json.dumps(data, sort_keys=True) + "\n").encode())
+        tmp.flush()
+        os.link(tmp.name, target)
+    return len(receipts)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("trace", type=Path)
+    parser.add_argument("config", type=Path)
+    parser.add_argument("work_root", type=Path)
+    args = parser.parse_args()
+    try:
+        count = export(args.trace, args.config, args.work_root)
+    except InvalidReceipt as exc:
+        parser.error(str(exc))
+    except FileExistsError:
+        parser.error("Receipt already exists")
+    except OSError, ValueError, TypeError, KeyError, csv.Error, subprocess.SubprocessError:
+        parser.error("Could not verify trace, task files or local Docker image")
+    print(f"Exported {count} native execution receipts beside the trace.")
+
+
+if __name__ == "__main__":
+    main()
