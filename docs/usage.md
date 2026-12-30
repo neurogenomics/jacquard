@@ -409,4 +409,4 @@ Only a successful check prints a config path. Keep the adjacent guard scripts in
 Pass `-c "$config"` to a fresh local Nextflow Docker comparison to apply the checked image to
 barcode extraction, UMI extraction, target assignment and paired preparation only. This config
 replaces any custom container options and before-script hooks on those tasks. It needs the
-same local Docker daemon and absolute paths. Omit it to restore the published configuration.
+same local Docker daemon, invoking user and absolute paths. Omit it to restore the published configuration.
