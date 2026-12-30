@@ -89,7 +89,9 @@ against Python before printing a developer config. Run `tools/carmack/test-refus
 config as well. Test `linux/amd64` and `linux/arm64` separately, passing the expected platform
 as the second argument to `compare-docker.sh`. On upgrades, verify the installed version,
 the executable for each architecture and the shared source tree. Test rejection of the
-previous version and a mismatched platform. Keep generated files under `work/`.
+previous version, a mismatched platform and each disabled route. The published comparison
+and receipt exporter must use the same full native revision. Check the manual
+`carmack-comparison.yml` build reference on upgrades. Keep generated files under `work/`.
 Use the full `127.0.0.1/jacquard-carmack:<image-id-hex>` tag for the four modules.
 This comparison does not move the published Carmack pin or change workflow defaults.
 See `docs/usage.md`.

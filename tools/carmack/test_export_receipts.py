@@ -33,8 +33,8 @@ class ExportTests(unittest.TestCase):
             "Architecture": "amd64",
             "Config": {
                 "Labels": {
-                    "org.opencontainers.image.revision": exporter.REVISION,
-                    "org.opencontainers.image.version": "0.0.0+6b2289e",
+                    "org.opencontainers.image.revision": "c961b797978db4fc3d0c6e9d858dcd63b0403960",
+                    "org.opencontainers.image.version": "0.0.0+c961b79",
                 }
             },
         }
@@ -111,6 +111,17 @@ class ExportTests(unittest.TestCase):
         self.tag = tag
         self.row["container"] = tag
         self.config.write_text(f"container = '{tag}'")
+
+    def test_reject_previous_runtime_even_with_current_tag(self):
+        labels = self.info["Config"]["Labels"]
+        for name, value in (
+            ("revision", "6b2289efe8cfef2a04a75d07807ac7aca8f816c2"),
+            ("version", "0.0.0+6b2289e"),
+            ("revision", "c961b79" + "0" * 33),
+        ):
+            with self.subTest(name=name, value=value):
+                with patch.dict(labels, {"org.opencontainers.image." + name: value}):
+                    self.refuse()
 
     def test_legacy_local_tag(self):
         self.change_tag(self.tag.removeprefix("127.0.0.1/"))

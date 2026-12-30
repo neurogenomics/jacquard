@@ -16,6 +16,7 @@ from pathlib import Path
 
 import accessories
 from compare import COMMON, FLOW, ROUTES, digest
+from export_receipts import REVISION
 
 LINEAR = "CARMACK_LINEARDEDUP"
 LAYOUT = "sample.none.barcodes.json"
@@ -292,7 +293,7 @@ def main():
             raise ValueError("Expected the verified local comparison config")
         identity = (folder / "image").read_text().strip()
         tag = "127.0.0.1/jacquard-carmack:" + identity.removeprefix("sha256:")
-        native = Image("6b2289efe8cfef2a04a75d07807ac7aca8f816c2", tag, identity, True)
+        native = Image(REVISION, tag, identity, True)
         results["native"] = benchmark(root, "native", new, native, config)
         if differences(results["prepare"][1]["tasks"], results["native"][0]["tasks"]):
             raise ValueError("Published control changed between blocks")

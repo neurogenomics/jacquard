@@ -14,7 +14,7 @@ from pathlib import Path
 
 from compare import ROUTES
 
-REVISION = "6b2289efe8cfef2a04a75d07807ac7aca8f816c2"
+REVISION = "c961b797978db4fc3d0c6e9d858dcd63b0403960"
 INPUT_ERRORS = (OSError, ValueError, TypeError, KeyError, csv.Error, subprocess.SubprocessError)
 REQUIRED = {"task_id", "hash", "name", "status", "exit", "container", "workdir", "submit"}
 
@@ -41,7 +41,7 @@ def check_image(tag, image, platform):
         info["Id"] == image
         and info["Os"] + "/" + info["Architecture"] == platform
         and labels["org.opencontainers.image.revision"] == REVISION
-        and labels["org.opencontainers.image.version"] == "0.0.0+6b2289e",
+        and labels["org.opencontainers.image.version"] == "0.0.0+c961b79",
         "Unexpected local image",
     )
 

@@ -7,7 +7,7 @@ if [[ ! "$id" =~ ^sha256:[0-9a-f]{64}$ ]]; then
     echo "A full local image ID is required" >&2
     exit 1
 fi
-rev=6b2289efe8cfef2a04a75d07807ac7aca8f816c2
+rev=c961b797978db4fc3d0c6e9d858dcd63b0403960
 platform=$(docker image inspect "$id" | python3 -c '
 import json, sys
 image, = json.load(sys.stdin)
@@ -18,7 +18,7 @@ if platform not in ("linux/arm64", "linux/amd64"):
 if (image["Id"],
     labels.get("org.opencontainers.image.revision"),
     labels.get("org.opencontainers.image.version")) != (
-        sys.argv[1], sys.argv[2], "0.0.0+6b2289e"):
+        sys.argv[1], sys.argv[2], "0.0.0+" + sys.argv[2][:7]):
     raise SystemExit("Expected the local Linux runtime for Carmack " + sys.argv[2])
 print(platform)
 ' "$id" "$rev")
