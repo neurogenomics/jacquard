@@ -78,4 +78,4 @@
 
 ## Optional development tools
 
-- [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26) compiles the optional streaming read-name join.
+- [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26) compiles the optional streaming read-name join and BAM tagger.

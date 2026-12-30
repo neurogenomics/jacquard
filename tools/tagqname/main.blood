@@ -1,0 +1,198 @@
+namespace retag.main
+
+// Input and output are decoded BAM byte streams.
+priv fn word(d: [u8], p: u64) -> u64 {
+    d[p].to_u64() + (d[p+1u64].to_u64() << 8u64) + (d[p+2u64].to_u64() << 16u64) + (d[p+3u64].to_u64() << 24u64)
+}
+
+priv fn width(c: u8) -> u64 {
+    if c == 'c' || c == 'C' { return 1u64 }
+    if c == 's' || c == 'S' { return 2u64 }
+    if c == 'i' || c == 'I' || c == 'f' { return 4u64 }
+    0u64
+}
+
+// Validate each value's bounds, including arrays, before copying any auxiliary fields.
+priv fn next_tag(d: [u8], start: u64) -> u64 {
+    let p = start + 3u64
+    if p >= d.len() { return 0u64 }
+    let c = d[p-1u64]
+    if c == 'Z' || c == 'H' { return std.bytes.find_byte(d,p,d.len(),0u8) + 1u64 }
+    if c == 'A' { return p + 1u64 }
+    if c == 'd' { return p + 8u64 }
+    if c == 'B' {
+        if p + 5u64 > d.len() { return 0u64 }
+        let w = width(d[p])
+        if w == 0u64 { return 0u64 }
+        return p + 5u64 + w * word(d,p+1u64)
+    }
+    let w = width(c)
+    if w == 0u64 { return 0u64 }
+    p + w
+}
+
+priv fn append_tag(key: u8, v: [u8], mut out: std.bytes.Bytes) {
+    out.push_byte(key)
+    out.push_bytes(b"BZ")
+    out.push_bytes(v)
+    out.push_byte(0u8)
+}
+
+// Consume one record excluding block_size. Keep field insertion order and last assignment.
+priv fn record(d: [u8], mut out: std.bytes.Bytes) -> bool {
+    if d.len() < 34u64 { return false }
+    let namesz = d[8u64].to_u64()
+    let seq = word(d,16u64)
+    let ops = d[12u64].to_u64() + (d[13u64].to_u64() << 8u64)
+    // Core data is followed by the name, CIGAR words, packed bases and qualities.
+    let aux = 32u64 + namesz + 4u64 * ops + (seq + 1u64) / 2u64 + seq
+    if namesz < 2u64 || aux > d.len() || d[31u64+namesz] != 0u8 { return false }
+    let name = d[32u64..31u64+namesz]
+    for i in 0..name.len() {
+        if name[i] < 33u8 || name[i] > 126u8 { return false }
+    }
+    let bare = std.bytes.find_byte(name,0u64,name.len(),'|')
+    if bare == 0u64 { return false }
+    let cb = 0u64
+    let end_cb = 0u64
+    let ur = 0u64
+    let end_ur = 0u64
+    let cb_first = true
+    let pos = bare
+    while pos < name.len() {
+        let k = pos + 1u64
+        pos = std.bytes.find_byte(name,k,name.len(),'|')
+        if pos >= k+3u64 && name[k+2u64] == '=' {
+            if name[k] == 'C' && name[k+1u64] == 'B' {
+                cb = k+3u64
+                end_cb = pos
+            }
+            if name[k] == 'U' && name[k+1u64] == 'R' {
+                if cb == 0u64 { cb_first = false }
+                ur = k+3u64
+                end_ur = pos
+            }
+        }
+    }
+    if end_cb == cb || end_ur == ur { return false }
+    let start = out.len()
+    out.push_bytes(d[..4u64])
+    out.push_bytes(d[..8u64])
+    out.push_byte((bare+1u64).to_u8())
+    out.push_bytes(d[9u64..32u64])
+    out.push_bytes(name[..bare])
+    out.push_byte(0u8)
+    let from = 32u64 + namesz
+    let had_cb = false
+    let had_ub = false
+    pos = aux
+    while pos < d.len() {
+        let stop = next_tag(d,pos)
+        if stop == 0u64 || stop > d.len() { return false }
+        // Pysam replaces the first existing occurrence of each tag.
+        if d[pos+1u64] == 'B' && ((!had_cb && d[pos] == 'C') || (!had_ub && d[pos] == 'U')) {
+            if d[pos] == 'C' { had_cb = true } else { had_ub = true }
+            out.push_bytes(d[from..pos])
+            from = stop
+        }
+        pos = stop
+    }
+    out.push_bytes(d[from..])
+    if cb_first { append_tag('C',name[cb..end_cb],mut out) }
+    append_tag('U',name[ur..end_ur],mut out)
+    if !cb_first { append_tag('C',name[cb..end_cb],mut out) }
+    out.put_u32_le(start,(out.len()-start-4u64).to_u32())
+    true
+}
+
+@derive(Copy)
+struct State {
+    phase: u64
+    refs: u64
+}
+
+// Parse complete units only, retaining partial header fields or records across reads.
+priv fn parse(d: [u8], mut state: State, mut out: std.bytes.Bytes) -> u64 {
+    let p = 0u64
+    let invalid = d.len()+1u64
+    // Refuse oversized units instead of buffering the entire stream.
+    if state.phase == 0u64 {
+        if d.len()<8u64 { return 0u64 }
+        if d[0u64]!='B' || d[1u64]!='A' || d[2u64]!='M' || d[3u64]!=1u8 { return invalid }
+        p = 8u64 + word(d,4u64)
+        if p>67108872u64 { return invalid }
+        if p+4u64 > d.len() { return 0u64 }
+        state.refs = word(d,p)
+        if state.refs == 0u64 || state.refs > 2147483647u64 { return invalid }
+        p += 4u64
+        out.push_bytes(d[..p])
+        state.phase = 1u64
+    }
+    while p+4u64 <= d.len() {
+        let n = word(d,p)
+        if n == 0u64 || n>67108864u64 { return invalid }
+        let end = p+4u64+n
+        if state.refs > 0u64 {
+            if end+4u64 > d.len() { break }
+            if n<2u64 || d[end-1u64]!=0u8 { return invalid }
+            out.push_bytes(d[p..end+4u64])
+            state.refs -= 1u64
+            end += 4u64
+        } else {
+            if end>d.len() { break }
+            if !record(d[p+4u64..end],mut out) { return invalid }
+        }
+        p=end
+    }
+    p
+}
+
+priv fn run() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let state = State { phase:0u64, refs:0u64 }
+    let buf = std.bytes.Bytes.with_capacity(262144u64)
+    let out = std.bytes.Bytes.with_capacity(262144u64)
+    while true {
+        let eof = std.sys.Stdio.read_in(mut buf)? == 0u64
+        let n = parse(buf.view_of(),mut state,mut out)
+        if n>buf.len() { return 2u8 }
+        buf.consume(n)
+        if buf.len()>67108872u64 { return 2u8 }
+        if eof {
+            if state.phase==0u64 || state.refs!=0u64 || buf.len()!=0u64 { return 2u8 }
+            break
+        }
+        if out.len()>=131072u64 {
+            std.sys.Stdio.write_out(out.view_of())?
+            out.clear()
+        }
+    }
+    std.sys.Stdio.write_out(out.view_of())?
+    0u8
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let rc = run() catch { std.sys.IoError { .. } => { return 1u8 } }
+        if rc == 0u8 { std.sys.Stdio.eprintln("retag-v1 complete") }
+        if rc == 2u8 { std.sys.Stdio.eprintln("Malformed or unsupported BAM or missing read tags") }
+        rc
+    }
+}
+
+test "little endian fields" {
+    let d = b"\x01\x02\x03\x04"
+    assert word(d,0u64) == 67305985u64
+}
+
+test "truncated fields do not fit" {
+    let d=b"CBZshort"
+    assert next_tag(d,0u64)>d.len()
+    assert next_tag(b"TAG",0u64)==0u64
+    assert next_tag(b"ZABi",0u64)==0u64
+}
+
+test "scalar byte lengths are bounded" (seed: u64, mut t: std.Tape) {
+    let d=b"TAGZ"
+    let n=t.pick(d.len())
+    assert next_tag(d[..n],0u64)==0u64
+}

@@ -51,7 +51,7 @@ just dev             # creates/refreshes .venv and drops you into it
 
 ## Local Docker overrides
 
-For the barcode join, Bowtie2 and Carmack comparisons, test with Jacquard's default
+For the barcode join, BAM tagging, Bowtie2 and Carmack comparisons, test with Jacquard's default
 `docker.registry = 'quay.io'` in effect. Prefix local tags with `127.0.0.1/` and include
 the full image ID. Nextflow can prefix a bare or plain `localhost/` name with the default
 registry. Keep the image ID check and `--pull=never` scoped to each selected task.
@@ -66,6 +66,13 @@ For compressor changes, compare decoded FASTQs and measure compressed size as we
 runtime on inputs with both high and low retention. The native join uses gzip level 3.
 For the local Docker override run `config=$(blood/build-docker.sh)` followed by
 `blood/test-nextflow.sh "$config"`. Keep the image and generated config out of git.
+
+## BAM tagging
+
+Run `tools/tagqname/build-docker.sh` with Docker and Nextflow. For Python tests, set
+`TAGQNAME_TEST_BINARY` to an absolute path to a local build as in the native tagging CI job.
+Check the independent tag expectations, malformed input handling and fresh BAM index alongside
+the Python comparison. Keep the native switch explicit and the production module pin unchanged.
 
 ## Bowtie2 Docker comparison
 

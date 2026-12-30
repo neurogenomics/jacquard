@@ -350,6 +350,36 @@ to restore the standard Python join.
 To test just the configured module, run `blood/test-nextflow.sh "$config"` with Nextflow
 and Python 3 available. The script leaves its small test run under `work/`.
 
+## Compare local BAM tagging
+
+For a local Docker comparison, use Docker, Python 3 and Nextflow at the repository root.
+Set `runtime_id` to the full `sha256:...` ID of the trusted local image used by your
+existing TAGQNAME task. It must match the host architecture and include pysam, gzip and ps.
+The builder adds one executable layer and checks that the parent layers match.
+
+```bash
+config=$(tools/tagqname/build-docker.sh "${runtime_id:?Set the existing image ID}") && test -s "$config"
+```
+
+Without arguments the builder uses a separate test runtime with pysam 0.24.1 from PyPI.
+Use that mode for isolated tests only. Even at the same pysam version, changing compression
+libraries can change BAM bytes and BAI offsets.
+
+The builder compiles the Blood filter, runs the TAGQNAME module with both implementations
+and checks the output BAM and fresh BAI. Use the printed config with `-c "$config"` and
+the Docker profile on the same host. It replaces the TAGQNAME image, container options,
+before-script hook and `ext.args`. The local image ID is checked and pulls are disabled.
+Rebuild after changing the source. Omit the config to use the usual Python implementation.
+
+The optional `--native /usr/local/bin/retag` path accepts a BGZF BAM with a reference
+dictionary and printable, nonempty read IDs carrying both CB and UR values. It preserves
+the existing CB and UB mapping. It rejects malformed fields, header text or individual
+records over 64 MiB, missing completion signals and pre-existing destination indexes.
+Keep input and output separate and regenerate the index for each new BAM. Use Python
+for other formats. The decoder and filter run alongside the requested compression workers.
+Measure CPU time and wall time on representative inputs before choosing this option.
+The production image and workflow defaults are unchanged.
+
 ## Compare a local Bowtie2 build
 
 For Docker benchmarks, the optional builder uses the original [SIMD changes](https://github.com/BenLangmead/bowtie2/pull/588)
