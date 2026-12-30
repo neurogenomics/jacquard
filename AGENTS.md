@@ -74,6 +74,9 @@ config as well. Test `linux/amd64` and `linux/arm64` separately, passing the exp
 as the second argument to `compare-docker.sh`. On upgrades, verify the installed version,
 the executable for each architecture and the shared source tree. Test rejection of the
 previous version and a mismatched platform. Keep generated files under `work/`.
+Keep Jacquard's `quay.io` default active in both test arms. Use the full
+`127.0.0.1/jacquard-carmack:<image-id-hex>` tag with `--pull=never`. Nextflow can
+prefix an unqualified name or a plain `localhost/` name with the default registry.
 This comparison does not move the published Carmack pin or change workflow defaults.
 See `docs/usage.md`.
 
@@ -83,5 +86,7 @@ Keep the Carmack receipt export optional. Run `python3 -B tools/carmack/test_exp
 and the comparison refusal checks on both platforms. Retain trace byte identity, scoped task
 checks and rejection of Python-only controls. Do not commit receipts, traces or work directories.
 
-Exercise both the direct Docker trace command and the project `bin` PATH wrapper.
+Exercise the direct Docker trace command, the PATH-only wrapper and the exact Jacquard
+environment and shell pair. Require the full declared tag to agree with the trace and
+launcher. Retain the older bare tag for existing verified comparisons only.
 Check the unmodified full workflow trace and retain rejection tests for altered launchers.

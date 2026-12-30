@@ -417,6 +417,11 @@ compares 32 files after decompressing gzip, sorting JSON keys and omitting gener
 The comparison rejects an unsupported native route or a request for Python replay.
 Only a successful check prints a config path. Keep the adjacent guard scripts in place.
 
+Both comparison runs use Jacquard's default Docker registry, `quay.io`. The script tags
+the verified image as `127.0.0.1/jacquard-carmack:<image-id-hex>` and passes `--pull=never`.
+The numeric address keeps Nextflow from adding the default registry to the image name.
+No registry server is needed. Regenerate older configs before running with the default registry.
+
 Pass `-c "$config"` to a fresh local Nextflow Docker comparison to apply the checked image to
 barcode extraction, UMI extraction, target assignment and paired preparation only. This config
 replaces any custom container options and before-script hooks on those tasks. It needs the
@@ -444,12 +449,16 @@ trace.raw = false
 trace.fields = 'task_id,hash,name,status,container,exit,submit,start,complete,duration,realtime,%cpu,cpus,peak_rss,workdir'
 ```
 
-The exporter checks the verified config's adjacent guards, live image ID and labels. For each
+The exporter checks the verified config's adjacent guards, live image ID and labels.
+The one container declaration, trace and launcher must agree on the full tag. Earlier
+comparisons using `jacquard-carmack:<image-id-hex>` remain readable with their original
+verified config, guards and local image tag. Other registry prefixes are rejected. For each
 completed read preparation task it checks the task hash against its work directory, the
 command, the guarded Docker launch, the local exit code and the native completion marker.
 It accepts the direct trace command and Nextflow's shell wrapper that appends the project
-`bin` directory to PATH. For the wrapped form the exporter checks the PATH helper and
-the exact command for this task without running shell text. Other environment wrappers
+`bin` directory to PATH. It checks either a PATH-only helper with `/bin/bash` or the
+four environment exports from `nextflow.config` followed by PATH with
+`bash -C -e -u -o pipefail`. It checks the task command without running shell text. Other wrappers
 remain unsupported. The exporter ignores unrelated processes and skips failed and cached
 attempts. A missing marker on a completed task stops the export. An absent receipt gives
 no evidence of either backend.
