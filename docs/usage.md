@@ -423,6 +423,14 @@ header. Input filenames remain in the Nextflow task command. The version string 
 cannot identify a source revision. Check real inputs, downstream
 deduplication and total workflow time before selecting a build for production.
 
+## Published Carmack version
+
+The seven modules that use Carmack run the published Python image for
+[6a77e9e](https://github.com/neurogenomics/carmack/commit/6a77e9ead26047dac4d5a34049fdfd8835116174).
+The image also writes a layout file during read preparation. That file stays in the task
+work directory. The workflow still sends the same three read files to the RNA arm and
+uses the existing counting settings. The optional native comparison below is separate.
+
 ## Compare local Carmack read preparation
 
 For a developer comparison on Linux amd64 or arm64 Docker, use a trusted local runtime built from
